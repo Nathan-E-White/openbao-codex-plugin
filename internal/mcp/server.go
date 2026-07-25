@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Nathan-E-White/openbao-codex-plugin/internal/contextadmission"
@@ -18,6 +19,7 @@ const (
 )
 
 const (
+	jsonrpcParseError     = -32700
 	jsonrpcInvalidRequest = -32600
 	jsonrpcMethodNotFound = -32601
 	jsonrpcInvalidParams  = -32602
@@ -50,10 +52,17 @@ func NewServerFromEnv() (*Server, error) {
 	if evidenceRoot == "" {
 		return nil, fmt.Errorf("missing OPENBAO_EVIDENCE_ROOT")
 	}
+	if err := validateContextsFile(contextsFile); err != nil {
+		return nil, err
+	}
+	if err := validateEvidenceRoot(evidenceRoot); err != nil {
+		return nil, err
+	}
 	return &Server{contextsFile: contextsFile, evidenceRoot: evidenceRoot}, nil
 }
 
-func (s *Server) Serve(input io.Reader, output io.Writer, _ io.Writer) error {
+func (s *Server) Serve(input io.Reader, output io.Writer, stderr io.Writer) error {
+	_ = stderr // Reserved for fixed, safe transport diagnostics; never raw errors.
 	scanner := bufio.NewScanner(input)
 	writer := bufio.NewWriter(output)
 	defer writer.Flush()
@@ -66,24 +75,34 @@ func (s *Server) Serve(input io.Reader, output io.Writer, _ io.Writer) error {
 
 		var inbound request
 		if err := json.Unmarshal([]byte(line), &inbound); err != nil {
-			continue
-		}
-		if inbound.JSONRPC != jsonrpcVersion {
-			if len(inbound.ID) > 0 {
-				_ = sendError(writer, inbound.ID, jsonrpcInvalidRequest, "invalid request")
+			if err := sendError(writer, nil, jsonrpcParseError, "parse error"); err != nil {
+				return err
 			}
 			continue
 		}
 
-		if inbound.Method == "" {
-			continue
-		}
-
-		if len(inbound.ID) == 0 {
+		if inbound.JSONRPC != jsonrpcVersion {
+			if err := sendError(writer, safeErrorID(inbound.ID), jsonrpcInvalidRequest, "invalid request"); err != nil {
+				return err
+			}
 			continue
 		}
 
 		if inbound.Method == "notifications/initialized" {
+			continue
+		}
+
+		if strings.TrimSpace(inbound.Method) == "" {
+			if err := sendError(writer, safeErrorID(inbound.ID), jsonrpcInvalidRequest, "invalid request"); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if len(inbound.ID) == 0 {
+			if err := sendError(writer, nil, jsonrpcInvalidRequest, "invalid request"); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -93,7 +112,14 @@ func (s *Server) Serve(input io.Reader, output io.Writer, _ io.Writer) error {
 				return err
 			}
 		case "tools/list":
-			if err := sendResult(writer, inbound.ID, toolsListResult()); err != nil {
+			result, protocolErr := toolsListResult()
+			if protocolErr != nil {
+				if err := sendError(writer, inbound.ID, protocolErr.Code, protocolErr.Message); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := sendResult(writer, inbound.ID, result); err != nil {
 				return err
 			}
 		case "tools/call":
@@ -135,7 +161,6 @@ func (s *Server) handleToolsCall(inbound request) (map[string]any, *protocolErro
 
 	contextID, err := admitPreflightArguments(params.Arguments)
 	if err != nil {
-		_ = s.evidenceRoot
 		return nil, &protocolError{Code: jsonrpcInvalidParams, Message: "invalid tool arguments"}
 	}
 
@@ -144,10 +169,10 @@ func (s *Server) handleToolsCall(inbound request) (map[string]any, *protocolErro
 		return nil, &protocolError{Code: jsonrpcInternalError, Message: "invalid local invariant"}
 	}
 	if !found {
-		return buildResult(projection.UnknownContextResult()), nil
+		return buildResult(projection.UnknownContextResult())
 	}
 
-	return buildResult(projection.KnownContextResult(context)), nil
+	return buildResult(projection.KnownContextResult(context))
 }
 
 func admitPreflightArguments(arguments map[string]any) (string, error) {
@@ -165,7 +190,10 @@ func admitPreflightArguments(arguments map[string]any) (string, error) {
 	return strings.TrimSpace(contextID), nil
 }
 
-func buildResult(result projection.PublicResult) map[string]any {
+func buildResult(result projection.PublicResult) (map[string]any, *protocolError) {
+	if err := projection.ValidatePublicResult(result); err != nil {
+		return nil, &protocolError{Code: jsonrpcInternalError, Message: "invalid local invariant"}
+	}
 	return map[string]any{
 		"structuredContent": result,
 		"content": []any{
@@ -174,7 +202,7 @@ func buildResult(result projection.PublicResult) map[string]any {
 				"text": projection.MCPTextContent(result),
 			},
 		},
-	}
+	}, nil
 }
 
 func initializeResult() map[string]any {
@@ -192,16 +220,91 @@ func initializeResult() map[string]any {
 	}
 }
 
-func toolsListResult() map[string]any {
+func toolsListResult() (map[string]any, *protocolError) {
+	schema, err := projection.Describe(toolOpenbaoPreflight)
+	if err != nil {
+		return nil, &protocolError{Code: jsonrpcInternalError, Message: "invalid local invariant"}
+	}
+	var outputSchema map[string]any
+	if err := json.Unmarshal([]byte(schema), &outputSchema); err != nil {
+		return nil, &protocolError{Code: jsonrpcInternalError, Message: "invalid local invariant"}
+	}
 	return map[string]any{
 		"tools": []any{
 			map[string]any{
 				"name":        toolOpenbaoPreflight,
 				"description": "Assess local preflight conditions for a named context.",
-				"inputSchema": map[string]any{"type": "object"},
+				"inputSchema": map[string]any{
+					"type":                 "object",
+					"required":             []string{"context_id"},
+					"additionalProperties": false,
+					"properties": map[string]any{
+						"context_id": map[string]any{"type": "string", "minLength": 1},
+					},
+				},
+				"outputSchema": outputSchema,
 			},
 		},
+	}, nil
+}
+
+func safeErrorID(rawID json.RawMessage) json.RawMessage {
+	if len(rawID) == 0 {
+		return nil
 	}
+	return rawID
+}
+
+func validateContextsFile(contextsFile string) error {
+	info, err := os.Lstat(contextsFile)
+	if err != nil {
+		return fmt.Errorf("invalid OPENBAO_CONTEXTS_FILE: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("invalid OPENBAO_CONTEXTS_FILE: expected file path, got directory")
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("invalid OPENBAO_CONTEXTS_FILE: symlink path")
+	}
+	abs, err := filepath.Abs(contextsFile)
+	if err != nil {
+		return fmt.Errorf("invalid OPENBAO_CONTEXTS_FILE: %w", err)
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return fmt.Errorf("invalid OPENBAO_CONTEXTS_FILE: %w", err)
+	}
+	if resolved != abs {
+		return fmt.Errorf("invalid OPENBAO_CONTEXTS_FILE: path includes symlink")
+	}
+	return nil
+}
+
+func validateEvidenceRoot(root string) error {
+	info, err := os.Lstat(root)
+	if err != nil {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: %w", err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: expected directory")
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: symlink path")
+	}
+	if _, err := filepath.Abs(root); err != nil {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: %w", err)
+	}
+	writable, err := os.CreateTemp(root, ".openbao-mcp-probe-*")
+	if err != nil {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: %w", err)
+	}
+	if err := writable.Close(); err != nil {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: %w", err)
+	}
+	if err := os.Remove(writable.Name()); err != nil {
+		return fmt.Errorf("invalid OPENBAO_EVIDENCE_ROOT: %w", err)
+	}
+	return nil
 }
 
 func sendResult(writer *bufio.Writer, rawID json.RawMessage, result any) error {

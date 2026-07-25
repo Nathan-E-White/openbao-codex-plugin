@@ -3,9 +3,19 @@ package contextadmission
 import (
 	"bufio"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+)
+
+var (
+	contextIDPattern    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`)
+	environmentSet      = map[string]struct{}{"fixture": {}, "development": {}, "staging": {}, "production": {}}
+	proxyModeSet        = map[string]struct{}{"direct": {}, "openbao_proxy": {}}
+	accessTokenEnvRegex = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 )
 
 type NamedContext struct {
@@ -26,6 +36,7 @@ type parser struct {
 	current        NamedContext
 	hasCurrent     bool
 	contexts       []NamedContext
+	parseErr       error
 }
 
 func LoadContextByID(registryPath, contextID string) (NamedContext, bool, error) {
@@ -52,13 +63,100 @@ func LoadContexts(registryPath string) ([]NamedContext, error) {
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
 		p.processLine(scanner.Text())
+		if p.parseErr != nil {
+			return nil, p.parseErr
+		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("read contexts file: %w", err)
 	}
 
 	p.flush()
+	if err := p.validateContexts(); err != nil {
+		return nil, err
+	}
 	return p.contexts, nil
+}
+
+func (p *parser) validateContexts() error {
+	seen := make(map[string]struct{})
+	for _, context := range p.contexts {
+		if _, exists := seen[context.ID]; exists {
+			return fmt.Errorf("context registry duplicate id: %q", context.ID)
+		}
+		seen[context.ID] = struct{}{}
+		if err := validateNamedContext(context); err != nil {
+			return fmt.Errorf("context %q: %w", context.ID, err)
+		}
+	}
+	return nil
+}
+
+func validateNamedContext(context NamedContext) error {
+	if context.ID == "" {
+		return fmt.Errorf("missing context id")
+	}
+	if !contextIDPattern.MatchString(context.ID) {
+		return fmt.Errorf("invalid context id %q", context.ID)
+	}
+	if context.Label == "" {
+		return fmt.Errorf("missing context label")
+	}
+	if _, allowed := environmentSet[context.Environment]; !allowed {
+		return fmt.Errorf("invalid environment %q", context.Environment)
+	}
+	if context.Endpoint == "" {
+		return fmt.Errorf("missing endpoint")
+	}
+
+	parsedURL, err := url.Parse(context.Endpoint)
+	if err != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
+		return fmt.Errorf("invalid endpoint %q", context.Endpoint)
+	}
+	if parsedURL.User != nil {
+		return fmt.Errorf("invalid endpoint %q", context.Endpoint)
+	}
+	switch parsedURL.Scheme {
+	case "https":
+	case "http":
+		if !context.FixtureDisposable || context.Environment != "fixture" {
+			return fmt.Errorf("http endpoint requires fixture disposable context")
+		}
+	default:
+		return fmt.Errorf("unsupported endpoint scheme %q", parsedURL.Scheme)
+	}
+	if context.Environment != "fixture" && context.FixtureDisposable {
+		return fmt.Errorf("fixture_disposable must be true only for fixture environment")
+	}
+	if context.ProxyMode != "" {
+		if _, allowed := proxyModeSet[context.ProxyMode]; !allowed {
+			return fmt.Errorf("invalid proxy mode %q", context.ProxyMode)
+		}
+	}
+	if context.TLSCAFile != "" {
+		if err := validateDirectFilePath(context.TLSCAFile, "tls.ca_file"); err != nil {
+			return err
+		}
+	}
+	if context.AccessTokenEnv != "" && !accessTokenEnvRegex.MatchString(context.AccessTokenEnv) {
+		return fmt.Errorf("invalid access_token_env %q", context.AccessTokenEnv)
+	}
+	return nil
+}
+
+func validateDirectFilePath(path, field string) error {
+	absolute := filepath.Clean(filepath.FromSlash(path))
+	info, err := os.Lstat(absolute)
+	if err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is directory path", field)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s path is symlink", field)
+	}
+	return nil
 }
 
 func (p *parser) flush() {
@@ -72,6 +170,9 @@ func (p *parser) flush() {
 }
 
 func (p *parser) processLine(rawLine string) {
+	if p.parseErr != nil {
+		return
+	}
 	line := stripComment(rawLine)
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" {
@@ -86,12 +187,11 @@ func (p *parser) processLine(rawLine string) {
 		return
 	}
 
-	indent := leadingSpaces(rawLine)
-	if strings.HasPrefix(strings.TrimSpace(rawLine), "- ") {
+	if strings.HasPrefix(strings.TrimSpace(trimmed), "- ") {
 		p.flush()
 		p.hasCurrent = true
-		entry := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawLine), "- "))
-		p.parseKeyValue(&p.current, entry)
+		entry := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(trimmed), "- "))
+		p.parseTopLevelKeyValue(&p.current, entry)
 		return
 	}
 
@@ -99,26 +199,19 @@ func (p *parser) processLine(rawLine string) {
 		return
 	}
 
-	if !strings.Contains(trimmed, ":") {
+	if strings.HasSuffix(trimmed, ":") {
+		key := strings.TrimSuffix(trimmed, ":")
+		switch key {
+		case "proxy", "tls":
+			p.nestedKey = key
+		default:
+			p.failf("unsupported nested key %q", key)
+		}
 		return
 	}
 
-	if strings.HasSuffix(trimmed, ":") {
-		key := strings.TrimSuffix(trimmed, ":")
-		p.nestedKey = key
-		if indent >= 4 {
-			return
-		}
-	}
-
-	if p.nestedKey != "" {
-		if indent <= 4 {
-			p.nestedKey = ""
-		}
-	}
-
 	if p.nestedKey == "" {
-		p.parseKeyValue(&p.current, trimmed)
+		p.parseTopLevelKeyValue(&p.current, trimmed)
 		return
 	}
 
@@ -127,32 +220,43 @@ func (p *parser) processLine(rawLine string) {
 		p.parseProxyNested(&p.current, trimmed)
 	case "tls":
 		p.parseTLSNested(&p.current, trimmed)
+	default:
+		p.failf("unexpected context indentation")
 	}
 }
 
 func (p *parser) parseProxyNested(context *NamedContext, line string) {
 	key, value, ok := splitKV(line)
 	if !ok {
+		p.failf("invalid proxy field %q", line)
 		return
 	}
-	if key == "mode" {
+	switch key {
+	case "mode":
 		context.ProxyMode = value
+	default:
+		p.failf("unsupported proxy field %q", key)
 	}
 }
 
 func (p *parser) parseTLSNested(context *NamedContext, line string) {
 	key, value, ok := splitKV(line)
 	if !ok {
+		p.failf("invalid tls field %q", line)
 		return
 	}
-	if key == "ca_file" {
+	switch key {
+	case "ca_file":
 		context.TLSCAFile = value
+	default:
+		p.failf("unsupported tls field %q", key)
 	}
 }
 
-func (p *parser) parseKeyValue(context *NamedContext, line string) {
+func (p *parser) parseTopLevelKeyValue(context *NamedContext, line string) {
 	key, value, ok := splitKV(line)
 	if !ok {
+		p.failf("invalid context field %q", line)
 		return
 	}
 	switch key {
@@ -163,24 +267,29 @@ func (p *parser) parseKeyValue(context *NamedContext, line string) {
 	case "environment":
 		context.Environment = value
 	case "fixture_disposable":
-		context.FixtureDisposable = parseBool(value)
+		fixtureDisposable, err := parseBool(value)
+		if err != nil {
+			p.failf("invalid fixture_disposable value %q", value)
+			return
+		}
+		context.FixtureDisposable = fixtureDisposable
 	case "endpoint":
 		context.Endpoint = value
 	case "namespace":
 		context.Namespace = value
-	case "mode":
-		context.ProxyMode = value
 	case "access_token_env":
 		context.AccessTokenEnv = value
+	default:
+		p.failf("unsupported context field %q", key)
 	}
 }
 
-func parseBool(value string) bool {
+func parseBool(value string) (bool, error) {
 	parsed, err := strconv.ParseBool(value)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return parsed
+	return parsed, nil
 }
 
 func stripComment(line string) string {
@@ -206,13 +315,9 @@ func splitKV(line string) (string, string, bool) {
 	return key, value, true
 }
 
-func leadingSpaces(value string) int {
-	count := 0
-	for _, runeValue := range value {
-		if runeValue != ' ' {
-			break
-		}
-		count++
+func (p *parser) failf(format string, args ...any) {
+	if p.parseErr != nil {
+		return
 	}
-	return count
+	p.parseErr = fmt.Errorf(format, args...)
 }

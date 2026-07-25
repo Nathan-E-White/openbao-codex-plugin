@@ -1,0 +1,15 @@
+name: quality
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  verify:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.4"
+      - run: ./scripts/quality verify

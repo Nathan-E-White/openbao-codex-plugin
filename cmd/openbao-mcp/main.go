@@ -1,7 +1,7 @@
 package main
 
 import (
-	"log"
+	"fmt"
 	"os"
 
 	"github.com/Nathan-E-White/openbao-codex-plugin/internal/mcp"
@@ -10,12 +10,12 @@ import (
 func main() {
 	server, err := mcp.NewServerFromEnv()
 	if err != nil {
-		log.Printf("openbao-mcp startup failed: %v", err)
+		fmt.Fprintln(os.Stderr, "openbao-mcp: startup failed")
 		os.Exit(1)
 	}
 
 	if err := server.Serve(os.Stdin, os.Stdout, os.Stderr); err != nil {
-		log.Printf("openbao-mcp stopped: %v", err)
+		fmt.Fprintln(os.Stderr, "openbao-mcp: stopped")
 		os.Exit(1)
 	}
 }

@@ -3,70 +3,19 @@ package integration_test
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
-	"time"
 )
 
 func TestOpenbaoPreflightUnknownNamedContextReturnsStructuredBlockedResult(t *testing.T) {
 	t.Parallel()
 
-	root := repositoryRoot(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	server := exec.CommandContext(ctx, "go", "run", "./cmd/openbao-mcp")
-	server.Dir = root
-	server.Env = append(os.Environ(),
-		"OPENBAO_CONTEXTS_FILE="+filepath.Join(root, "fixtures", "m1-issue-2", "known-context.yaml"),
-		"OPENBAO_EVIDENCE_ROOT="+t.TempDir(),
-	)
-
-	stdin, err := server.StdinPipe()
-	if err != nil {
-		t.Fatalf("create server stdin: %v", err)
-	}
-	stdout, err := server.StdoutPipe()
-	if err != nil {
-		t.Fatalf("create server stdout: %v", err)
-	}
-	var stderr bytes.Buffer
-	server.Stderr = &stderr
-
-	if err := server.Start(); err != nil {
-		t.Fatalf("start MCP server: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		_ = server.Process.Kill()
-		_ = server.Wait()
-	})
-	reader := bufio.NewReader(stdout)
-
-	writeMCPMessage(t, stdin, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "initialize",
-		"params": map[string]any{
-			"protocolVersion": "2025-11-25",
-			"capabilities":    map[string]any{},
-			"clientInfo":      map[string]any{"name": "issue-2-contract-test", "version": "0.0.0"},
-		},
-	})
-	_ = readMCPResponse(t, reader, &stderr, 1)
-
-	writeMCPMessage(t, stdin, map[string]any{
-		"jsonrpc": "2.0",
-		"method":  "notifications/initialized",
-	})
-	writeMCPMessage(t, stdin, map[string]any{
+	harness := startMCPContractHarness(t)
+	harness.initialize(t)
+	writeMCPMessage(t, harness.stdin, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
 		"method":  "tools/call",
@@ -76,7 +25,7 @@ func TestOpenbaoPreflightUnknownNamedContextReturnsStructuredBlockedResult(t *te
 		},
 	})
 
-	response := readMCPResponse(t, reader, &stderr, 2)
+	response := readMCPResponse(t, harness.reader, harness.stderr, 2)
 	result := requiredObjectField(t, response, "result")
 	structured := requiredObjectField(t, result, "structuredContent")
 	if got, want := structured["result"], "blocked"; got != want {
@@ -92,60 +41,24 @@ func TestOpenbaoPreflightUnknownNamedContextReturnsStructuredBlockedResult(t *te
 	if _, present := structured["target_scope"]; present {
 		t.Fatal("unknown Named Context must omit target_scope")
 	}
+	content, ok := result["content"].([]any)
+	if !ok || len(content) != 1 {
+		t.Fatalf("content = %#v, want one text projection", result["content"])
+	}
+	text := requiredStringField(t, content[0].(map[string]any), "text")
+	for _, expected := range []string{"result: blocked", "decision: context_unknown", "next_action: repair_context", "reasons: CONTEXT_UNKNOWN"} {
+		if !strings.Contains(text, expected) {
+			t.Fatalf("text projection = %q, missing %q", text, expected)
+		}
+	}
 }
 
 func TestOpenbaoPreflightMalformedArgumentsReturnProtocolError(t *testing.T) {
 	t.Parallel()
 
-	root := repositoryRoot(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	server := exec.CommandContext(ctx, "go", "run", "./cmd/openbao-mcp")
-	server.Dir = root
-	server.Env = append(os.Environ(),
-		"OPENBAO_CONTEXTS_FILE="+filepath.Join(root, "fixtures", "m1-issue-2", "known-context.yaml"),
-		"OPENBAO_EVIDENCE_ROOT="+t.TempDir(),
-	)
-
-	stdin, err := server.StdinPipe()
-	if err != nil {
-		t.Fatalf("create server stdin: %v", err)
-	}
-	stdout, err := server.StdoutPipe()
-	if err != nil {
-		t.Fatalf("create server stdout: %v", err)
-	}
-	var stderr bytes.Buffer
-	server.Stderr = &stderr
-
-	if err := server.Start(); err != nil {
-		t.Fatalf("start MCP server: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = stdin.Close()
-		_ = server.Process.Kill()
-		_ = server.Wait()
-	})
-	reader := bufio.NewReader(stdout)
-
-	writeMCPMessage(t, stdin, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      1,
-		"method":  "initialize",
-		"params": map[string]any{
-			"protocolVersion": "2025-11-25",
-			"capabilities":    map[string]any{},
-			"clientInfo":      map[string]any{"name": "issue-2-contract-test", "version": "0.0.0"},
-		},
-	})
-	_ = readMCPResponse(t, reader, &stderr, 1)
-
-	writeMCPMessage(t, stdin, map[string]any{
-		"jsonrpc": "2.0",
-		"method":  "notifications/initialized",
-	})
-	writeMCPMessage(t, stdin, map[string]any{
+	harness := startMCPContractHarness(t)
+	harness.initialize(t)
+	writeMCPMessage(t, harness.stdin, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      2,
 		"method":  "tools/call",
@@ -155,11 +68,11 @@ func TestOpenbaoPreflightMalformedArgumentsReturnProtocolError(t *testing.T) {
 		},
 	})
 
-	errorObject := readMCPError(t, reader, &stderr, 2)
-	if got, want := requiredIntField(errorObject, "code"), -32602; got != want {
+	errorObject := readMCPError(t, harness.reader, harness.stderr, 2)
+	if got, want := requiredIntField(t, errorObject, "code"), -32602; got != want {
 		t.Fatalf("error code = %v, want %d", got, want)
 	}
-	if got, want := requiredStringField(errorObject, "message"), "invalid tool arguments"; got != want {
+	if got, want := requiredStringField(t, errorObject, "message"), "invalid tool arguments"; got != want {
 		t.Fatalf("error message = %v, want %q", got, want)
 	}
 	if _, hasData := errorObject["data"]; hasData {
@@ -167,13 +80,38 @@ func TestOpenbaoPreflightMalformedArgumentsReturnProtocolError(t *testing.T) {
 	}
 }
 
-func repositoryRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve test source path")
+func TestOpenbaoPreflightPublishesBundledOutputSchema(t *testing.T) {
+	t.Parallel()
+
+	harness := startMCPContractHarness(t)
+	harness.initialize(t)
+	writeMCPMessage(t, harness.stdin, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+
+	response := readMCPResponse(t, harness.reader, harness.stderr, 2)
+	tools := requiredObjectField(t, response, "result")["tools"].([]any)
+	tool := tools[0].(map[string]any)
+	schema := tool["outputSchema"].(map[string]any)
+	if got, want := schema["$id"], "https://github.com/Nathan-E-White/openbao-codex-plugin/internal/projection/public-result-1.0"; got != want {
+		t.Fatalf("output schema id = %v, want %q", got, want)
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), ".."))
+}
+
+func TestOpenbaoPreflightMalformedJSONFrameReturnsParseError(t *testing.T) {
+	t.Parallel()
+
+	harness := startMCPContractHarness(t)
+
+	if _, err := fmt.Fprintln(harness.stdin, "{bad json"); err != nil {
+		t.Fatalf("write malformed json: %v", err)
+	}
+
+	errorObject := readMCPError(t, harness.reader, harness.stderr, nil)
+	if got, want := requiredIntField(t, errorObject, "code"), -32700; got != want {
+		t.Fatalf("error code = %v, want %d", got, want)
+	}
+	if got, want := requiredStringField(t, errorObject, "message"), "parse error"; got != want {
+		t.Fatalf("error message = %v, want %q", got, want)
+	}
 }
 
 func writeMCPMessage(t *testing.T, writer io.Writer, message map[string]any) {
@@ -236,7 +174,7 @@ func requiredStringField(t *testing.T, value map[string]any, field string) strin
 	return text
 }
 
-func readMCPError(t *testing.T, reader *bufio.Reader, stderr *bytes.Buffer, requestID int) map[string]any {
+func readMCPError(t *testing.T, reader *bufio.Reader, stderr *bytes.Buffer, requestID any) map[string]any {
 	t.Helper()
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
@@ -249,8 +187,18 @@ func readMCPError(t *testing.T, reader *bufio.Reader, stderr *bytes.Buffer, requ
 	if got, want := message["jsonrpc"], "2.0"; got != want {
 		t.Fatalf("stdout contained non-MCP JSON-RPC: jsonrpc = %v, want %q", got, want)
 	}
-	if got, want := message["id"], float64(requestID); got != want {
-		t.Fatalf("response id = %v, want %d", got, requestID)
+	switch expectedID := requestID.(type) {
+	case nil:
+		if message["id"] != nil {
+			t.Fatalf("response id = %#v, want null", message["id"])
+		}
+	case int:
+		got, ok := message["id"].(float64)
+		if !ok || got != float64(expectedID) {
+			t.Fatalf("response id = %v, want %v", got, expectedID)
+		}
+	default:
+		t.Fatalf("unsupported response id assertion type %T", requestID)
 	}
 	errorValue, hasError := message["error"]
 	if !hasError {

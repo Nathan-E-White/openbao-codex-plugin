@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "result": ["ready", "blocked"],
+  "decision_state": ["context_unknown", "context_ready"],
+  "primary_next_action": ["repair_context", "assess_platform"],
+  "reason_code": ["CONTEXT_UNKNOWN", "CONTEXT_READY"],
+  "freshness_status": ["current", "partial", "unavailable", "not_applicable"]
+}

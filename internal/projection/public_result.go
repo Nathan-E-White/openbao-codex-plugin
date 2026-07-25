@@ -1,11 +1,20 @@
 package projection
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Nathan-E-White/openbao-codex-plugin/internal/contextadmission"
 )
+
+//go:embed schema/public_result_1.0.json
+var publicResultSchema string
+
+//go:embed schema/public_result_1.0.catalog.json
+var publicResultCatalog string
 
 const (
 	SchemaVersion            = "1.0"
@@ -20,6 +29,21 @@ const (
 	ReasonContextReady       = "CONTEXT_READY"
 	FreshnessCurrent         = "current"
 )
+
+const (
+	FreshnessPartial     = "partial"
+	FreshnessUnavailable = "unavailable"
+	FreshnessNotApplies  = "not_applicable"
+)
+
+type catalog struct {
+	SchemaVersion      string   `json:"schema_version"`
+	Results            []string `json:"result"`
+	DecisionStates     []string `json:"decision_state"`
+	PrimaryNextActions []string `json:"primary_next_action"`
+	ReasonCodes        []string `json:"reason_code"`
+	FreshnessStatuses  []string `json:"freshness_status"`
+}
 
 type PublicResult struct {
 	SchemaVersion string       `json:"schema_version"`
@@ -53,6 +77,93 @@ type Reason struct {
 	Code       string `json:"code"`
 	Scope      string `json:"scope"`
 	SafeDetail string `json:"safe_detail"`
+}
+
+func Describe(tool string) (string, error) {
+	if tool != ToolOpenbaoPreflight {
+		return "", fmt.Errorf("unsupported tool %q", tool)
+	}
+	return publicResultSchema, nil
+}
+
+func ValidatePublicResult(result PublicResult) error {
+	contract, err := loadCatalog()
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(result.SchemaVersion) != SchemaVersion {
+		return fmt.Errorf("invalid schema_version %q", result.SchemaVersion)
+	}
+	if strings.TrimSpace(result.Tool) != ToolOpenbaoPreflight {
+		return fmt.Errorf("invalid tool %q", result.Tool)
+	}
+	if !contains(contract.Results, result.Result) {
+		return fmt.Errorf("invalid result %q", result.Result)
+	}
+
+	if strings.TrimSpace(result.Decision.State) == "" {
+		return fmt.Errorf("missing decision.state")
+	}
+	if !contains(contract.DecisionStates, result.Decision.State) {
+		return fmt.Errorf("invalid decision.state %q", result.Decision.State)
+	}
+	if strings.TrimSpace(result.Decision.PrimaryNextAction) == "" {
+		return fmt.Errorf("missing decision.primary_next_action")
+	}
+	if !contains(contract.PrimaryNextActions, result.Decision.PrimaryNextAction) {
+		return fmt.Errorf("invalid decision.primary_next_action %q", result.Decision.PrimaryNextAction)
+	}
+
+	if strings.TrimSpace(result.Freshness.ObservedAt) == "" {
+		return fmt.Errorf("missing freshness.observed_at")
+	}
+	if _, err := time.Parse(time.RFC3339, result.Freshness.ObservedAt); err != nil {
+		return fmt.Errorf("invalid freshness.observed_at: %w", err)
+	}
+	if !contains(contract.FreshnessStatuses, result.Freshness.Status) {
+		return fmt.Errorf("invalid freshness.status %q", result.Freshness.Status)
+	}
+	if len(result.Reasons) == 0 {
+		return fmt.Errorf("missing reasons")
+	}
+	for i, reason := range result.Reasons {
+		if strings.TrimSpace(reason.Code) == "" {
+			return fmt.Errorf("reason[%d] missing code", i)
+		}
+		if !contains(contract.ReasonCodes, reason.Code) {
+			return fmt.Errorf("reason[%d] invalid code %q", i, reason.Code)
+		}
+		if strings.TrimSpace(reason.Scope) == "" {
+			return fmt.Errorf("reason[%d] missing scope", i)
+		}
+		if strings.TrimSpace(reason.SafeDetail) == "" {
+			return fmt.Errorf("reason[%d] missing safe_detail", i)
+		}
+	}
+	if result.Result == ResultReady && result.TargetScope == nil {
+		return fmt.Errorf("missing target_scope for ready result")
+	}
+	return nil
+}
+
+func loadCatalog() (catalog, error) {
+	var contract catalog
+	if err := json.Unmarshal([]byte(publicResultCatalog), &contract); err != nil {
+		return catalog{}, fmt.Errorf("decode public result catalog: %w", err)
+	}
+	if contract.SchemaVersion != SchemaVersion {
+		return catalog{}, fmt.Errorf("invalid public result catalog version %q", contract.SchemaVersion)
+	}
+	return contract, nil
+}
+
+func contains(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
 }
 
 func UnknownContextResult() PublicResult {
@@ -105,5 +216,12 @@ func KnownContextResult(context contextadmission.NamedContext) PublicResult {
 }
 
 func MCPTextContent(result PublicResult) string {
-	return fmt.Sprintf("%s: %s", result.Result, result.Decision.State)
+	codes := make([]string, 0, len(result.Reasons))
+	for _, reason := range result.Reasons {
+		codes = append(codes, reason.Code)
+	}
+	return "result: " + result.Result + "\n" +
+		"decision: " + result.Decision.State + "\n" +
+		"next_action: " + result.Decision.PrimaryNextAction + "\n" +
+		"reasons: " + strings.Join(codes, ",")
 }
