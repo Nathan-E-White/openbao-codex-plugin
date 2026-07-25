@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -77,6 +79,39 @@ func TestOpenbaoPreflightMalformedArgumentsReturnProtocolError(t *testing.T) {
 	}
 	if _, hasData := errorObject["data"]; hasData {
 		t.Fatal("protocol Error must not include data")
+	}
+}
+
+func TestOpenbaoPreflightInvalidRegistryReturnsStructuredBlockedResult(t *testing.T) {
+	t.Parallel()
+
+	contextsFile := filepath.Join(t.TempDir(), "contexts.yaml")
+	if err := os.WriteFile(contextsFile, []byte("contexts:\n  - id: invalid_context\n"), 0o600); err != nil {
+		t.Fatalf("write invalid contexts fixture: %v", err)
+	}
+	resolvedContextsFile, err := filepath.EvalSymlinks(contextsFile)
+	if err != nil {
+		t.Fatalf("resolve invalid contexts fixture: %v", err)
+	}
+	harness := startMCPContractHarnessWithContexts(t, resolvedContextsFile)
+	harness.initialize(t)
+	writeMCPMessage(t, harness.stdin, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "openbao_preflight", "arguments": map[string]any{"context_id": "known-context"}},
+	})
+
+	response := readMCPResponse(t, harness.reader, harness.stderr, 2)
+	structured := requiredObjectField(t, requiredObjectField(t, response, "result"), "structuredContent")
+	if got, want := structured["result"], "blocked"; got != want {
+		t.Fatalf("structured result = %v, want %q", got, want)
+	}
+	decision := requiredObjectField(t, structured, "decision")
+	if got, want := decision["state"], "context_registry_invalid"; got != want {
+		t.Fatalf("decision state = %v, want %q", got, want)
+	}
+	reasons, ok := structured["reasons"].([]any)
+	if !ok || len(reasons) != 1 || reasons[0].(map[string]any)["code"] != "CONTEXT_REGISTRY_INVALID" {
+		t.Fatalf("reasons = %#v, want sanitized registry-invalid reason", structured["reasons"])
 	}
 }
 

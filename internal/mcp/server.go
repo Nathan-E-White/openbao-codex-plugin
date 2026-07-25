@@ -166,7 +166,7 @@ func (s *Server) handleToolsCall(inbound request) (map[string]any, *protocolErro
 
 	context, found, err := contextadmission.LoadContextByID(s.contextsFile, contextID)
 	if err != nil {
-		return nil, &protocolError{Code: jsonrpcInternalError, Message: "invalid local invariant"}
+		return buildResult(projection.InvalidContextRegistryResult())
 	}
 	if !found {
 		return buildResult(projection.UnknownContextResult())

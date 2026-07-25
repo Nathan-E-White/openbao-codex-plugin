@@ -24,7 +24,7 @@
       "properties": {
         "state": {
           "type": "string",
-          "enum": ["context_unknown", "context_ready", "context_admission_incomplete"]
+          "enum": ["context_unknown", "context_ready", "context_admission_incomplete", "context_registry_invalid"]
         },
         "primary_next_action": {
           "type": "string",
@@ -80,7 +80,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "enum": ["CONTEXT_UNKNOWN", "CONTEXT_READY", "CONTEXT_ADMISSION_INCOMPLETE"]
+            "enum": ["CONTEXT_UNKNOWN", "CONTEXT_READY", "CONTEXT_ADMISSION_INCOMPLETE", "CONTEXT_REGISTRY_INVALID"]
           },
           "scope": {
             "type": "string"

@@ -21,18 +21,26 @@ type mcpContractHarness struct {
 
 func startMCPContractHarness(t *testing.T) *mcpContractHarness {
 	t.Helper()
+	return startMCPContractHarnessWithContexts(t, "")
+}
+
+func startMCPContractHarnessWithContexts(t *testing.T, contextsFile string) *mcpContractHarness {
+	t.Helper()
 	_, file, _, ok := runtime.Caller(0)
 	if !ok {
 		t.Fatal("resolve test source path")
 	}
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), ".."))
+	if contextsFile == "" {
+		contextsFile = filepath.Join(root, "fixtures", "m1-issue-2", "known-context.yaml")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 
 	server := exec.CommandContext(ctx, "go", "run", "./cmd/openbao-mcp")
 	server.Dir = root
 	server.Env = append(os.Environ(),
-		"OPENBAO_CONTEXTS_FILE="+filepath.Join(root, "fixtures", "m1-issue-2", "known-context.yaml"),
+		"OPENBAO_CONTEXTS_FILE="+contextsFile,
 		"OPENBAO_EVIDENCE_ROOT="+t.TempDir(),
 	)
 	stdin, err := server.StdinPipe()

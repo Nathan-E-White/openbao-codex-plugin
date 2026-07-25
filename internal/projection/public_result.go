@@ -26,11 +26,13 @@ const (
 	DecisionContextUnknown   = "context_unknown"
 	DecisionContextReady     = "context_ready"
 	DecisionContextAdmission = "context_admission_incomplete"
+	DecisionContextRegistry  = "context_registry_invalid"
 	NextActionRepairContext  = "repair_context"
 	NextActionAssessPlatform = "assess_platform"
 	ReasonContextUnknown     = "CONTEXT_UNKNOWN"
 	ReasonContextReady       = "CONTEXT_READY"
 	ReasonContextAdmission   = "CONTEXT_ADMISSION_INCOMPLETE"
+	ReasonContextRegistry    = "CONTEXT_REGISTRY_INVALID"
 	FreshnessCurrent         = "current"
 )
 
@@ -217,6 +219,29 @@ func UnknownContextResult() PublicResult {
 			Code:       ReasonContextUnknown,
 			Scope:      "local",
 			SafeDetail: "named context is not configured",
+		}},
+	}
+}
+
+// InvalidContextRegistryResult reports an operational admission failure without
+// exposing registry parsing details, paths, or other local diagnostics.
+func InvalidContextRegistryResult() PublicResult {
+	return PublicResult{
+		SchemaVersion: SchemaVersion,
+		Tool:          ToolOpenbaoPreflight,
+		Result:        ResultBlocked,
+		Decision: Decision{
+			State:             DecisionContextRegistry,
+			PrimaryNextAction: NextActionRepairContext,
+		},
+		Freshness: Freshness{
+			ObservedAt: time.Now().UTC().Format(time.RFC3339),
+			Status:     FreshnessUnavailable,
+		},
+		Reasons: []Reason{{
+			Code:       ReasonContextRegistry,
+			Scope:      "local",
+			SafeDetail: "named context registry cannot be admitted",
 		}},
 	}
 }
