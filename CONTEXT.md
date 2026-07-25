@@ -192,3 +192,42 @@ _Avoid_: Certificate, signed proof
 A profile-scoped assessment of whether several Operational Attestations are fresh,
 compatible, and sufficient for a stated deployment relationship.
 _Avoid_: Authorization decision, green light
+
+## Delivery and qualification
+
+**Work Item**:
+One bounded, independently reviewable delivery commitment with an intended outcome,
+scope boundary, acceptance evidence, and dependency position.
+_Avoid_: Task, ticket
+
+**Ready Work Item**:
+A Work Item whose scope, safety boundary, acceptance evidence, dependencies, and
+delivery location are sufficiently explicit for one implementer to begin without
+inventing product policy.
+_Avoid_: Groomed, ready-ish
+
+**Work Claim**:
+The single, visible statement that one implementer is actively responsible for a
+Ready Work Item. It is released when that work stops or the item is completed.
+_Avoid_: Soft assignment, ownership
+
+**Acceptance Evidence**:
+The observable result that establishes a Work Item meets its stated outcome. It may
+be an automated check, bounded experiment, reviewed artifact, or documented manual
+verification; it is not a progress update.
+_Avoid_: Test plan, confidence
+
+**Qualification Evidence**:
+The release-owned collection of Acceptance Evidence that supports one explicit
+compatibility claim. A missing or failed required element makes the claim unsupported.
+_Avoid_: Green build, certification
+
+**Delivery Change**:
+The reviewed implementation and its contract, documentation, and evidence updates
+that together satisfy one Work Item.
+_Avoid_: Code change, patch
+
+**Completion**:
+The state reached only when a Delivery Change has merged, its required Acceptance
+Evidence is recorded, and its Work Item is closed.
+_Avoid_: Code complete, ready for review

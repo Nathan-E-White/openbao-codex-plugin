@@ -8,6 +8,9 @@ package is in [the module map](m1-module-map.md), [public contract](m1-public-co
 [Named Context shape](m1-named-context.md), and
 [qualification matrix](m1-qualification-matrix.md).
 
+Delivery evidence and workflow are defined in the [M1 testing strategy](m1-testing-strategy.md),
+[M1 delivery workflow](m1-delivery-workflow.md), and [M1 Definition of Done](definition-of-done.md).
+
 ## Milestone 1 — Observation Foundation
 
 Ship a safe, useful observation-only plugin before any local change path exists.
