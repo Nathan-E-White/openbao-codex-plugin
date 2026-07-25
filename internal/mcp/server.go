@@ -184,7 +184,7 @@ func admitPreflightArguments(arguments map[string]any) (string, error) {
 		return "", fmt.Errorf("missing context_id")
 	}
 	contextID, ok := rawContext.(string)
-	if !ok || strings.TrimSpace(contextID) == "" {
+	if !ok || !contextadmission.ValidContextID(strings.TrimSpace(contextID)) {
 		return "", fmt.Errorf("invalid context_id")
 	}
 	return strings.TrimSpace(contextID), nil

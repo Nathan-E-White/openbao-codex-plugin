@@ -52,6 +52,10 @@ func LoadContextByID(registryPath, contextID string) (NamedContext, bool, error)
 	return NamedContext{}, false, nil
 }
 
+func ValidContextID(value string) bool {
+	return contextIDPattern.MatchString(value)
+}
+
 func LoadContexts(registryPath string) ([]NamedContext, error) {
 	file, err := os.Open(registryPath)
 	if err != nil {

@@ -23,10 +23,12 @@ const (
 	ResultBlocked            = "blocked"
 	DecisionContextUnknown   = "context_unknown"
 	DecisionContextReady     = "context_ready"
+	DecisionContextAdmission = "context_admission_incomplete"
 	NextActionRepairContext  = "repair_context"
 	NextActionAssessPlatform = "assess_platform"
 	ReasonContextUnknown     = "CONTEXT_UNKNOWN"
 	ReasonContextReady       = "CONTEXT_READY"
+	ReasonContextAdmission   = "CONTEXT_ADMISSION_INCOMPLETE"
 	FreshnessCurrent         = "current"
 )
 
@@ -188,29 +190,23 @@ func UnknownContextResult() PublicResult {
 }
 
 func KnownContextResult(context contextadmission.NamedContext) PublicResult {
+	_ = context
 	return PublicResult{
 		SchemaVersion: SchemaVersion,
 		Tool:          ToolOpenbaoPreflight,
-		Result:        ResultReady,
+		Result:        ResultBlocked,
 		Decision: Decision{
-			State:             DecisionContextReady,
-			PrimaryNextAction: NextActionAssessPlatform,
-		},
-		TargetScope: &TargetScope{
-			ContextID:        context.ID,
-			Label:            context.Label,
-			Environment:      context.Environment,
-			NamespacePresent: context.Namespace != "",
-			TargetGeneration: 1,
+			State:             DecisionContextAdmission,
+			PrimaryNextAction: NextActionRepairContext,
 		},
 		Freshness: Freshness{
 			ObservedAt: time.Now().UTC().Format(time.RFC3339),
-			Status:     FreshnessCurrent,
+			Status:     FreshnessUnavailable,
 		},
 		Reasons: []Reason{{
-			Code:       ReasonContextReady,
+			Code:       ReasonContextAdmission,
 			Scope:      "local",
-			SafeDetail: "named context is configured",
+			SafeDetail: "preflight admission is incomplete",
 		}},
 	}
 }
