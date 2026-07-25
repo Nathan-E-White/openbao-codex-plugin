@@ -61,6 +61,31 @@ type PublicResult struct {
 	Reasons       []Reason     `json:"reasons"`
 }
 
+// PublishedResultContract is the one published contract artifact for a public tool.
+type PublishedResultContract struct {
+	Schema map[string]any
+}
+
+// OperationalOutcome is sealed so callers can name an observed condition but cannot
+// assemble public decision, reason, target scope, or presentation values.
+type OperationalOutcome struct {
+	kind    outcomeKind
+	context contextadmission.NamedContext
+}
+
+type outcomeKind uint8
+
+const (
+	unknownContext outcomeKind = iota
+	invalidContextRegistry
+	knownContext
+)
+
+type SafeProjection struct {
+	result PublicResult
+	text   string
+}
+
 type Decision struct {
 	State             string `json:"state"`
 	PrimaryNextAction string `json:"primary_next_action"`
@@ -85,11 +110,15 @@ type Reason struct {
 	SafeDetail string `json:"safe_detail"`
 }
 
-func Describe(tool string) (string, error) {
+func Describe(tool string) (PublishedResultContract, error) {
 	if tool != ToolOpenbaoPreflight {
-		return "", fmt.Errorf("unsupported tool %q", tool)
+		return PublishedResultContract{}, fmt.Errorf("unsupported tool %q", tool)
 	}
-	return publicResultSchema, nil
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(publicResultSchema), &schema); err != nil {
+		return PublishedResultContract{}, fmt.Errorf("decode public result schema: %w", err)
+	}
+	return PublishedResultContract{Schema: schema}, nil
 }
 
 func ValidatePublicResult(result PublicResult) error {
@@ -202,7 +231,38 @@ func contains(values []string, value string) bool {
 	return false
 }
 
-func UnknownContextResult() PublicResult {
+func UnknownContextOutcome() OperationalOutcome { return OperationalOutcome{kind: unknownContext} }
+func InvalidContextRegistryOutcome() OperationalOutcome {
+	return OperationalOutcome{kind: invalidContextRegistry}
+}
+func KnownContextOutcome(context contextadmission.NamedContext) OperationalOutcome {
+	return OperationalOutcome{kind: knownContext, context: context}
+}
+
+// Project is the only classification and presentation path for Public Results.
+func Project(outcome OperationalOutcome) (SafeProjection, error) {
+	var result PublicResult
+	switch outcome.kind {
+	case unknownContext:
+		result = unknownContextResult()
+	case invalidContextRegistry:
+		result = invalidContextRegistryResult()
+	case knownContext:
+		result = knownContextResult(outcome.context)
+	default:
+		return SafeProjection{}, fmt.Errorf("unknown operational outcome")
+	}
+	if err := ValidatePublicResult(result); err != nil {
+		return SafeProjection{}, err
+	}
+	return SafeProjection{result: result, text: textEquivalent(result)}, nil
+}
+
+func (p SafeProjection) MCPResult() map[string]any {
+	return map[string]any{"structuredContent": p.result, "content": []any{map[string]any{"type": "text", "text": p.text}}}
+}
+
+func unknownContextResult() PublicResult {
 	return PublicResult{
 		SchemaVersion: SchemaVersion,
 		Tool:          ToolOpenbaoPreflight,
@@ -225,7 +285,7 @@ func UnknownContextResult() PublicResult {
 
 // InvalidContextRegistryResult reports an operational admission failure without
 // exposing registry parsing details, paths, or other local diagnostics.
-func InvalidContextRegistryResult() PublicResult {
+func invalidContextRegistryResult() PublicResult {
 	return PublicResult{
 		SchemaVersion: SchemaVersion,
 		Tool:          ToolOpenbaoPreflight,
@@ -246,7 +306,7 @@ func InvalidContextRegistryResult() PublicResult {
 	}
 }
 
-func KnownContextResult(context contextadmission.NamedContext) PublicResult {
+func knownContextResult(context contextadmission.NamedContext) PublicResult {
 	_ = context
 	return PublicResult{
 		SchemaVersion: SchemaVersion,
@@ -268,7 +328,7 @@ func KnownContextResult(context contextadmission.NamedContext) PublicResult {
 	}
 }
 
-func MCPTextContent(result PublicResult) string {
+func textEquivalent(result PublicResult) string {
 	codes := make([]string, 0, len(result.Reasons))
 	for _, reason := range result.Reasons {
 		codes = append(codes, reason.Code)
