@@ -1,0 +1,194 @@
+# OpenBao Codex Plugin Context
+
+This context defines the operational language shared by the OpenBao Codex plugin,
+its skills, its local change path, and its trinity coordination claims. It names
+what an operator is assessing or changing without exposing secret material.
+
+## Targeting and authority
+
+**Named Context**:
+Locally administered configuration that identifies one permitted OpenBao connection,
+its TLS policy, namespace, environment profile, and authority references.
+_Avoid_: Endpoint, profile, connection string
+
+**OpenBao Target**:
+The resolved, redacted remote identity for a Named Context, bound to its observed
+cluster identity and configured namespace.
+_Avoid_: Context, server, environment
+
+**Target Generation**:
+The monotonically advancing binding of a Named Context to one OpenBao Target. A
+generation change means prior operational claims no longer describe the current target.
+_Avoid_: Refresh, cache version
+
+**Target Lease**:
+The short-lived claim that one operation or assessment is bound to a specific Target
+Generation. It becomes invalid when that generation changes.
+_Avoid_: Session, connection
+
+**Observation Authority**:
+The least-privilege identity allowed to assess an OpenBao Target and produce posture
+evidence, without authority to perform a change.
+_Avoid_: Read token, viewer token
+
+**Change Authority**:
+The separately held identity allowed to execute one reviewed operation against an
+OpenBao Target.
+_Avoid_: Admin token, execution token
+
+**Identity Receipt**:
+A redacted, time-bounded statement of the authority observed for one target,
+including only safe identity and capability facts.
+_Avoid_: Token report, identity dump
+
+**Capability Profile**:
+The release-defined set of permitted OpenBao operations and required capabilities
+for one Named Context and declared purpose.
+_Avoid_: Permission guess, role
+
+**Resource Identity**:
+A release-defined, redacted summary that distinguishes one exact mutable OpenBao
+subject under a Target Generation. It is an observation, never a lock.
+_Avoid_: Resource lock, CAS
+
+**Native Precondition**:
+A condition OpenBao evaluates atomically with a specific write. It is distinct
+from a harness check made before dispatch.
+_Avoid_: Drift check, optimistic lock
+
+**Audit Assurance**:
+A bounded assessment of visible audit inventory, delivery signals, and coverage
+limits for a stated operation class. It is not proof of complete or durable logging.
+_Avoid_: Audit proof, audit health
+
+**Compatibility**:
+Satisfaction of this plugin release's explicit operation-and-projection matrix for
+an OpenBao Target. It is neither general OpenBao support nor a downgrade claim.
+_Avoid_: Version check, platform support
+
+## Operational truth and evidence
+
+**Posture Snapshot**:
+A time-bounded, redacted assessment of one OpenBao Target under a named profile.
+It can be complete or partial; it is never an atomic cluster truth claim.
+_Avoid_: Health check, inventory
+
+**Consistency Window**:
+The observed target and control-plane interval within which facts in a Posture
+Snapshot can be compared.
+_Avoid_: Transaction, point-in-time snapshot
+
+**Impact Assessment**:
+A scoped statement of the exact, estimated, and unobserved relationships that one
+Prepared Operation may affect, with its evidence freshness and visibility limits.
+_Avoid_: Dependency graph, blast-radius guess
+
+**Evidence Run**:
+The redacted, bounded, correlated record of one assessment, preparation, execution,
+or verification.
+_Avoid_: Audit log, raw transcript
+
+**Operational Truth Record**:
+The immutable correlation of target generation, authority facts, runtime outcome,
+and Evidence Run for one operator-visible action.
+_Avoid_: Session log, request trace
+
+**Observation Session**:
+A bounded collection of related observations made against one Target Generation and
+its observed transport/topology conditions. It is not a globally consistent cluster
+snapshot.
+_Avoid_: Read transaction, atomic snapshot
+
+**Runtime Cohort**:
+The live OpenBao plugin participants whose declared release, catalog, and codec
+facts satisfy one release-owned compatibility rule.
+_Avoid_: MCP version, matching tool list
+
+**Runtime Mode**:
+The current whole-control-plane route posture derived from validated local facts,
+including cohort, recovery, host, authority, and instance-fence state. It is not
+inferred from a live MCP connection or dashboard.
+_Avoid_: Online, connected, healthy
+
+**Instance Fence**:
+A host-profiled, cooperative restriction that prevents participating local plugin
+instances from entering the same protected control-plane interval. It is neither
+process ownership nor a distributed lease.
+_Avoid_: Singleton proof, lock file
+
+**Invocation Evidence**:
+A local, time-bounded observation of a launched process, its declared launcher or
+configuration, and supported host capabilities. It is not process provenance or a
+host-identity proof.
+_Avoid_: Process attestation, sandbox proof
+
+**Guidance Contract**:
+A release-checked mapping from operator- or model-facing guidance to permitted
+Operational Catalog facts and safe reason vocabulary. It is not authorization.
+_Avoid_: Tool schema, execution promise
+
+## Change control
+
+**Prepared Operation**:
+A short-lived, immutable record binding a reviewed configuration or lifecycle change
+to its OpenBao Target, observed state, impact, confirmation, and postcondition.
+_Avoid_: Command, approval
+
+**Change Intent**:
+A release-typed statement of the desired configuration or lifecycle effect and the
+resource facts it requires, before review binds it into a Prepared Operation.
+_Avoid_: Generic command, raw manifest
+
+**Consumed Operation**:
+A Prepared Operation claimed for execution and permanently unavailable for replay,
+including when the remote outcome is unknown.
+_Avoid_: Completed operation, spent token
+
+**Verification Outcome**:
+The independently observed result that establishes whether a consumed operation's
+postcondition is satisfied, failed, or remains unknown.
+_Avoid_: Retry result, success flag
+
+**Cancellation Outcome**:
+The truthful result of an operator's request to stop local work at a particular
+operation stage. It never asserts that a dispatched remote action was cancelled.
+_Avoid_: Undo, remote cancellation
+
+**Admission Outcome**:
+The ordered result of all required checks for an intended operation, including the
+causal facts behind admission, refusal, or deferral. It informs a Decision State but
+is not itself an operator recommendation.
+_Avoid_: Approval, dashboard status
+
+**Recovery Case**:
+A durable, redacted account of an unresolved operational situation, its latest
+verified state, and its one safe continuation or escalation route.
+_Avoid_: Incident ticket, retry queue
+
+**Decision State**:
+The ordered operational judgment that identifies a current blocker or readiness
+condition and exactly one next safe action.
+_Avoid_: Dashboard status, recommendation
+
+**Action Realizability**:
+The current ability to carry out a safe route with the available Runtime Mode,
+host, interaction, and session facts. It is distinct from protocol reachability,
+dispatch admission, and verified completion.
+_Avoid_: Enabled button, tool availability
+
+**Approval Receipt**:
+A time-bounded, operation-specific proof that external environment approval has
+been verified without retaining the approving secret.
+_Avoid_: Approval token, password
+
+## Coordination
+
+**Operational Attestation**:
+A redacted, expiring coordination claim about one producer's observed subject and
+evidence. In v1 it is locally verifiable guidance, never authorization or portable provenance.
+_Avoid_: Certificate, signed proof
+
+**Readiness Report**:
+A profile-scoped assessment of whether several Operational Attestations are fresh,
+compatible, and sufficient for a stated deployment relationship.
+_Avoid_: Authorization decision, green light
