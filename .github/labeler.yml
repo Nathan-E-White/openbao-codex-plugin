@@ -1,0 +1,17 @@
+"area:posture":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "cmd/**"
+          - "internal/**"
+          - "fixtures/**"
+
+"test:integration":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "integration/**"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "docs/**"
+          - "CONTEXT.md"
