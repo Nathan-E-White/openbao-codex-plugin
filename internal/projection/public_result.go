@@ -1,6 +1,7 @@
 package projection
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Nathan-E-White/openbao-codex-plugin/internal/contextadmission"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 //go:embed schema/public_result_1.0.json
@@ -89,6 +91,9 @@ func Describe(tool string) (string, error) {
 }
 
 func ValidatePublicResult(result PublicResult) error {
+	if err := validateAgainstSchema(result); err != nil {
+		return err
+	}
 	contract, err := loadCatalog()
 	if err != nil {
 		return err
@@ -144,6 +149,33 @@ func ValidatePublicResult(result PublicResult) error {
 	}
 	if result.Result == ResultReady && result.TargetScope == nil {
 		return fmt.Errorf("missing target_scope for ready result")
+	}
+	return nil
+}
+
+func validateAgainstSchema(result PublicResult) error {
+	document, err := jsonschema.UnmarshalJSON(bytes.NewReader([]byte(publicResultSchema)))
+	if err != nil {
+		return fmt.Errorf("decode public result schema: %w", err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("public-result-1.0.json", document); err != nil {
+		return fmt.Errorf("add public result schema: %w", err)
+	}
+	schema, err := compiler.Compile("public-result-1.0.json")
+	if err != nil {
+		return fmt.Errorf("compile public result schema: %w", err)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return fmt.Errorf("encode public result: %w", err)
+	}
+	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(encoded))
+	if err != nil {
+		return fmt.Errorf("decode public result instance: %w", err)
+	}
+	if err := schema.Validate(instance); err != nil {
+		return fmt.Errorf("validate public result schema: %w", err)
 	}
 	return nil
 }
