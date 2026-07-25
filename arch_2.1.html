@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Architecture review — Issue 2 tracer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script type="module">
+    import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+    mermaid.initialize({ startOnLoad:true, theme:"neutral", securityLevel:"loose" });
+  </script>
+  <style>
+    .seam { border-style:dashed } .deep { background:linear-gradient(135deg,#172554,#1e3a8a); color:white }
+    .leak { color:#b91c1c } .before { background:#fff7ed } .after { background:#f0fdf4 }
+    .arrow { color:#94a3b8; font-size:1.4rem; line-height:1 } code { overflow-wrap:anywhere }
+  </style>
+</head>
+<body class="bg-stone-50 text-slate-900">
+<main class="max-w-6xl mx-auto px-6 py-12 space-y-10">
+  <header class="border-b border-slate-300 pb-7">
+    <p class="text-xs uppercase tracking-[.22em] text-slate-500">Architecture review · 24 July 2026 · read-only</p>
+    <h1 class="mt-2 text-4xl font-serif">Issue 2 — structured blocked MCP result</h1>
+    <p class="mt-3 max-w-4xl text-slate-600">Scope: issue #2 only. Baseline and <code>m1_issue_02_dev</code> are documentation-only; no Go module, MCP implementation, bundled schema, dashboard asset, or quality workflow exists yet. The candidates below are preparatory issues, not claims that an implementation already fails.</p>
+    <div class="mt-5 flex gap-4 text-sm text-slate-600"><span>solid = module</span><span>dashed = seam</span><span class="leak">red = leakage</span><span>dark = deep</span></div>
+  </header>
+
+  <section class="space-y-8">
+    <article id="result" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">1. Deepen result classification and projection</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">in-process</span></div>
+      <p class="mt-3 font-mono text-sm">docs/m1-public-contract.md · docs/m1-module-map.md · docs/m1-named-context.md · CONTEXT.md</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2">
+        <div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · shallow ownership</p><div class="mt-4 space-y-2 text-center text-sm"><div class="rounded border p-2">MCP facade<br><small>validates + classifies + serializes</small></div><div class="arrow">↓</div><div class="rounded border p-2">context admission<br><small>returns local facts/errors</small></div><div class="arrow">↓</div><div class="rounded border p-2 leak">minimal projection<br><small>rebuilds decision/result</small></div></div></div>
+        <div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · one deep module</p><div class="mt-4 rounded-xl deep p-4 text-center text-sm"><b>Result classification + Safe Projection module</b><br><span class="text-blue-100">one interface: classified outcome → versioned public result</span><div class="mt-4 grid grid-cols-3 gap-2 text-xs text-slate-700"><div class="rounded bg-white p-2">MCP facade</div><div class="rounded bg-white p-2">local projection</div><div class="rounded bg-white p-2">contract test</div></div></div></div>
+      </div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> The contract says malformed arguments are MCP errors while unknown contexts are structured <code>blocked</code>, but there is no owner for classification, safe reason vocabulary, or envelope construction. The only stated Safe Projection scope is later and broader.</p><p><b>Solution.</b> Give one deep module ownership of operational classification, one Decision State, one safe next action, sanitization, schema validation, and equivalent MCP/local projection. The MCP facade retains protocol parsing only.</p><ul class="list-disc pl-5"><li>locality: classification fixes concentrate</li><li>leverage: one result across projections</li><li>interface is the test surface</li><li>no caller assembles envelopes</li></ul></div>
+    </article>
+
+    <article id="stdio" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">2. Make the real stdio seam the first test harness</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">ports &amp; adapters</span></div>
+      <p class="mt-3 font-mono text-sm">Issue #2 acceptance criteria · docs/m1-testing-strategy.md · docs/research/chk3-mcp-host-and-release.md · cmd/openbao-mcp/ (proposed only)</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2"><div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · test around the seam</p><pre class="mermaid">flowchart LR
+ T[direct facade test] --> C[hand-built context stub]
+ C --> R[assert internals]
+ R -. misses .-> S[stdio framing / stdout discipline]</pre></div><div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · test through the seam</p><pre class="mermaid">flowchart LR
+ Client[real MCP client] -->|stdio| Facade[MCP facade]
+ Facade --> Admission[Context admission]
+ Facade --> Projection[Result classification + Safe Projection]
+ Client -->|schema + protocol assertions| Facade
+ classDef deep fill:#172554,color:#fff,stroke:#172554;
+ class Facade deep</pre></div></div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> Issue 2 correctly requires a red-to-green real-client test, yet no executable harness, launcher contract, test fixture, or dependency decision exists. A direct function test would make the public seam hypothetical.</p><p><b>Solution.</b> Establish one disposable process fixture that speaks stdio MCP and assert two adjacent behaviours: malformed arguments yield an MCP error; an admitted-but-unknown context yields schema-valid <code>blocked</code>.</p><ul class="list-disc pl-5"><li>locality: protocol failures reproduce once</li><li>leverage: client covers framing and schema</li><li>two adapters make the seam real</li><li>no internal call-order assertions</li></ul></div>
+    </article>
+
+    <article id="schema" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">3. Turn the conceptual result into a bundled schema and owned vocabulary</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">in-process</span></div>
+      <p class="mt-3 font-mono text-sm">docs/m1-public-contract.md · docs/m1-qualification-matrix.md · Issue #2 acceptance criteria</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2"><div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · prose is the interface</p><div class="mt-5 space-y-3"><div class="rounded border p-3">Conceptual JSON example</div><div class="rounded border p-3">“exact fields can be refined”</div><div class="rounded border border-red-300 p-3 text-red-800">No schema identifier, reason-code catalog, or schema artifact</div></div></div><div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · schema is the interface</p><div class="mt-5 rounded-xl deep p-4"><b>Bundled, versioned schema + fixed catalog</b><div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs text-slate-700"><div class="rounded bg-white p-2">tool metadata</div><div class="rounded bg-white p-2">result validator</div><div class="rounded bg-white p-2">contract fixtures</div></div></div></div></div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> The public contract is intentionally conceptual, while issue 2 requires a bundled schema and explicit reason codes. Without a single artifact, test fixtures, tool metadata, and local projection can each settle slightly different meanings.</p><p><b>Solution.</b> Make the bundled schema and safe reason vocabulary the sole interface for public result construction and validation; documentation describes it, rather than substituting for it.</p><ul class="list-disc pl-5"><li>leverage: one artifact tests all callers</li><li>locality: versioning is not scattered</li><li>schema rejects extra disclosure</li><li>agent reasoning gets fixed vocabulary</li></ul></div>
+    </article>
+
+    <article id="projection" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">4. Define the minimal local projection as an adapter, not a second route</h2><span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">Worth exploring</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">local-substitutable</span></div>
+      <p class="mt-3 font-mono text-sm">Issue #2 “minimal local projection” · docs/m1-public-contract.md · docs/m1-module-map.md · docs/blueprint.md</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2"><div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · ambiguous projection</p><div class="mt-5 space-y-3 text-center"><div class="rounded border p-3">blocked result</div><div class="arrow">↙ &nbsp;&nbsp;&nbsp; ↘</div><div class="grid grid-cols-2 gap-2"><div class="rounded border border-red-300 p-3">ad hoc text</div><div class="rounded border border-red-300 p-3">future dashboard-only state</div></div></div></div><div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · projection adapter</p><div class="mt-5 text-center"><div class="rounded-xl deep p-4">Safe public result</div><div class="arrow">↓</div><div class="rounded seam border-2 p-4">minimal local projection adapter<br><small>same Decision State, reason, next action</small></div></div></div></div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> “Same blocked state visible” has no defined presentation form. The future Static dashboard must consume only MCP routes, but an early projection could accidentally create a separate diagnostic interface or expose paths/error text.</p><p><b>Solution.</b> Name the local projection as a display adapter of the schema-valid result and establish text equivalence now: Decision State, safe next action, and safe reasons—not a second decision sequence.</p><ul class="list-disc pl-5"><li>UX: one clear recovery route</li><li>IdX: safe facts, no raw errors</li><li>AgentX: no prose parsing required</li><li>accessibility starts text-first</li></ul></div>
+    </article>
+
+    <article id="quality" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">5. Make repository quality commands executable and reproducible</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">local-substitutable</span></div>
+      <p class="mt-3 font-mono text-sm">Issue #2 quality acceptance · docs/m1-testing-strategy.md · .github/workflows/ (labeler only)</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2"><div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · names without execution</p><div class="mt-5 grid grid-cols-2 gap-2 text-sm"><div class="rounded border p-3">go test</div><div class="rounded border p-3">go vet</div><div class="rounded border p-3">staticcheck</div><div class="rounded border p-3">govulncheck</div><div class="col-span-2 rounded border border-red-300 p-3 text-red-800">no Go module · no tool version · no CI job</div></div></div><div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · one reproducible quality module</p><div class="mt-5 rounded-xl deep p-4 text-center"><b>named quality command</b><br><span class="text-blue-100">local and CI invoke the same implementation</span><div class="mt-4 grid grid-cols-2 gap-2 text-xs text-slate-700"><div class="rounded bg-white p-2">pinned tools</div><div class="rounded bg-white p-2">no suppression</div><div class="rounded bg-white p-2">CI evidence</div><div class="rounded bg-white p-2">developer parity</div></div></div></div></div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> The four commands are acceptance criteria, but the baseline has no Go module or CI workflow beyond labeling. Tool availability and versions would otherwise become ambient facts—the oldest reliable supplier of unrepeatable builds.</p><p><b>Solution.</b> Introduce one named quality module that pins or installs the analyzers deterministically and is exercised unchanged in CI; report findings rather than hiding them.</p><ul class="list-disc pl-5"><li>DX: local and CI share commands</li><li>RX: failures are deterministic</li><li>leverage: one gate, all tracer code</li><li>security findings remain visible</li></ul></div>
+    </article>
+
+    <article id="stderr" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">6. Contain stdio protocol framing and diagnostic output</h2><span class="rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800">Worth exploring</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">ports &amp; adapters</span></div>
+      <p class="mt-3 font-mono text-sm">docs/research/chk3-mcp-host-and-release.md · docs/research/chk4-session-commit-observation.md · Issue #2 real-client seam</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2"><div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · diagnostics leak into transport</p><pre class="mermaid">flowchart LR
+ F[facade] --> O[stdout]
+ D[diagnostics] -. contamination .-> O
+ O --> C[MCP client]</pre></div><div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · transport adapter owns framing</p><pre class="mermaid">flowchart LR
+ C[MCP client] --> S[stdio adapter]
+ S --> F[MCP facade]
+ F --> S
+ D[redacted diagnostics] --> E[stderr only]
+ classDef deep fill:#172554,color:#fff,stroke:#172554;
+ class S deep</pre></div></div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> Stdio permits only protocol messages on stdout. A first runnable tracer is especially prone to friendly startup text or raw local errors corrupting the result stream, and raw error strings are separately prohibited from public/error surfaces.</p><p><b>Solution.</b> Treat process framing as a small adapter seam: protocol output is serialized in one place; diagnostics are redacted and isolated. The real-client test makes this observable.</p><ul class="list-disc pl-5"><li>RX: client stays recoverable</li><li>IdX: diagnostics remain safe</li><li>locality: framing bugs one place</li><li>leverage: all tools inherit discipline</li></ul></div>
+    </article>
+
+    <article id="error-contract" class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap items-center gap-2"><h2 class="text-2xl font-serif mr-2">7. Specify the protocol-error contract at the argument seam</h2><span class="rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-800">Strong</span><span class="rounded-full bg-indigo-100 px-3 py-1 text-xs text-indigo-800">in-process</span></div>
+      <p class="mt-3 font-mono text-sm">docs/m1-public-contract.md · Issue #2 acceptance criteria · CONTEXT.md</p>
+      <div class="mt-5 grid gap-4 md:grid-cols-2"><div class="before rounded-xl p-4"><p class="text-xs font-bold tracking-widest">BEFORE · prose-only fork</p><div class="mt-5 space-y-3 text-center text-sm"><div class="rounded border p-3">missing / wrong-type / unexpected arguments</div><div class="arrow">↓</div><div class="rounded border border-red-300 p-3 text-red-800">“MCP error” with no code, data rule, or redaction rule</div><div class="rounded border p-3">unknown valid context → unclear classification</div></div></div><div class="after rounded-xl p-4"><p class="text-xs font-bold tracking-widest">AFTER · explicit classification</p><div class="mt-5 space-y-3 text-center text-sm"><div class="rounded seam border-2 p-3">argument-validation seam</div><div class="grid grid-cols-2 gap-3"><div class="rounded bg-red-50 border border-red-300 p-3">invalid syntax/shape<br><b>MCP protocol error</b><br><small>safe fixed detail</small></div><div class="rounded bg-emerald-50 border border-emerald-300 p-3">valid, unknown context<br><b>schema-valid blocked result</b><br><small>one Decision State</small></div></div></div></div></div>
+      <div class="mt-5 grid gap-4 md:grid-cols-3 text-sm"><p><b>Problem.</b> The contract reserves MCP errors for malformed arguments, but defines neither the malformed cases nor the protocol error code/data and sanitization rule. The distinction required by issue 2 cannot be tested precisely, and reflected hostile input could become a disclosure route.</p><p><b>Solution.</b> Establish a small argument-validation module that owns the invalid-shape protocol error. The classifier owns all syntactically valid operational outcomes, including unknown context, target-scope omission, and the fixed safe next action.</p><ul class="list-disc pl-5"><li>IdX: never echo hostile input</li><li>RX: clients classify failures reliably</li><li>AgentX: no false operational inference</li><li>locality: one error policy</li></ul></div>
+    </article>
+  </section>
+  <section class="rounded-2xl border-2 border-indigo-900 bg-indigo-950 p-7 text-white">
+    <p class="text-xs font-bold tracking-widest text-indigo-200">TOP RECOMMENDATION</p>
+    <h2 class="mt-2 text-3xl font-serif">Start with <a class="underline" href="#result">Result classification and projection</a>.</h2>
+    <p class="mt-2 text-indigo-100">It decides the only public contract issue 2 is meant to establish. Put schema-valid classification, safe reason selection, one Decision State, and equivalent projection behind one deep module; then the real stdio test has an honest interface to exercise.</p>
+  </section>
+  <footer class="text-sm text-slate-500">Evidence: GitHub issue #2 and branch <code>m1_issue_02_dev</code> (same commit as main at review time); repository documents listed on each candidate.</footer>
+</main>
+</body></html>

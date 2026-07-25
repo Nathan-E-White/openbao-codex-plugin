@@ -68,6 +68,28 @@ _Avoid_: Version check, platform support
 
 ## Operational truth and evidence
 
+**Public Result**:
+A versioned, schema-valid, redacted statement of the expected operational outcome of
+one public OpenBao invocation. It carries one Decision State and never represents a
+malformed invocation or a broken local invariant.
+_Avoid_: Tool response, result envelope
+
+**Protocol Error**:
+A sanitized protocol-level refusal of a malformed invocation or a broken local
+invariant. It is distinct from a Public Result, including a structured blocked
+outcome for an unknown Named Context.
+_Avoid_: Blocked result, operational failure
+
+**Safe Projection**:
+A release-owned, redacted rendering of operational facts as a Public Result or its
+text-equivalent local view. It creates no alternate decision sequence or diagnostic route.
+_Avoid_: Dashboard state, display model
+
+**Safe Reason Code**:
+A release-owned stable identifier for one safely disclosable causal fact in a Public
+Result. It is not an error string, raw external response, filesystem path, or secret.
+_Avoid_: Error message, diagnostic text
+
 **Posture Snapshot**:
 A time-bounded, redacted assessment of one OpenBao Target under a named profile.
 It can be complete or partial; it is never an atomic cluster truth claim.

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Nathan-E-White/openbao-codex-plugin/internal/projection/public-result-1.0",
+  "title": "OpenBao MCP Public Result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool", "result", "decision", "freshness", "reasons"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "tool": {
+      "type": "string",
+      "const": "openbao_preflight"
+    },
+    "result": {
+      "type": "string",
+      "enum": ["ready", "blocked"]
+    },
+    "decision": {
+      "type": "object",
+      "required": ["state", "primary_next_action"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["context_unknown", "context_ready", "context_admission_incomplete", "context_registry_invalid"]
+        },
+        "primary_next_action": {
+          "type": "string",
+          "enum": ["repair_context", "assess_platform"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "target_scope": {
+      "type": "object",
+      "required": ["context_id", "label", "environment", "namespace_present", "target_generation"],
+      "properties": {
+        "context_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string",
+          "enum": ["fixture", "development", "staging", "production"]
+        },
+        "namespace_present": {
+          "type": "boolean"
+        },
+        "target_generation": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "freshness": {
+      "type": "object",
+      "required": ["observed_at", "status"],
+      "properties": {
+        "observed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["current", "partial", "unavailable", "not_applicable"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "reasons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["code", "scope", "safe_detail"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": ["CONTEXT_UNKNOWN", "CONTEXT_READY", "CONTEXT_ADMISSION_INCOMPLETE", "CONTEXT_REGISTRY_INVALID"]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "safe_detail": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
