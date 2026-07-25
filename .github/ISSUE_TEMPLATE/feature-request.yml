@@ -1,0 +1,37 @@
+name: Feature request
+description: Propose a capability while preserving explicit M1/future scope decisions.
+title: "feature: "
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Operator outcome
+      description: State the decision or workflow the operator should gain, not an implementation preference.
+    validations:
+      required: true
+  - type: dropdown
+    id: horizon
+    attributes:
+      label: Scope horizon
+      options:
+        - M1 candidate
+        - Future milestone
+        - Undecided; needs design
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Authority and secret-safety impact
+      description: Explain whether it observes or changes state, what authority it needs, and how it avoids secret exposure.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance evidence
+      description: Give observable success and refusal conditions.
+    validations:
+      required: true

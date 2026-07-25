@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: M1 product requirements
+    url: https://github.com/Nathan-E-White/openbao-codex-plugin/issues/1
+    about: Review the agreed M1 boundary before proposing new work.

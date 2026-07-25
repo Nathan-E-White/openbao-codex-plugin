@@ -1,0 +1,43 @@
+name: Bug report
+description: Report a reproducible, redacted defect in the OpenBao plugin.
+title: "bug: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include tokens, secrets, evidence-root paths, full external responses, or credentials. Use an opaque evidence reference where available.
+  - type: input
+    id: context
+    attributes:
+      label: Named Context and profile
+      description: Provide the context name and assessment profile only.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual decision state
+      description: Describe the safe, structured result that was expected and what occurred instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Provide minimal, redacted steps. Do not paste credentials or secret values.
+    validations:
+      required: true
+  - type: input
+    id: evidence
+    attributes:
+      label: Opaque evidence reference (optional)
+      description: Never provide a local path or export.
+  - type: checkboxes
+    id: exposure
+    attributes:
+      label: Exposure check
+      options:
+        - label: A token, secret, or secret-shaped value appeared on a public, UI, evidence, log, or error surface.
+          required: false
