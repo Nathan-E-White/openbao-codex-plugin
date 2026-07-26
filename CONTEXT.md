@@ -76,6 +76,18 @@ _Avoid_: Download, install request
 The local selector identifying one verified immutable release by version and manifest digest. It is not an Operational Truth Record or an Evidence Run.
 _Avoid_: Activation receipt, operational record
 
+**Activation Qualification Scenario**:
+A bounded sequence of release-admission, selection, failure, or refusal facts used to establish one activation safety claim. It is not a release archive, an execution log, or a filesystem trace.
+_Avoid_: Test case, event list
+
+**Staged Release Tree**:
+The verified payload tree carried by an Admitted Release Candidate before local selection. It is not an Installed Release Tree or an active release.
+_Avoid_: Temporary release, unpacked archive
+
+**Installed Release Tree**:
+The immutable payload tree selected by an Active Release Record. It is not a Staged Release Tree or a mutable working directory.
+_Avoid_: Version folder, installed files
+
 ## Operational truth and evidence
 
 **Public Result**:

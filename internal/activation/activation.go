@@ -49,13 +49,6 @@ type immutableReleaseStore struct {
 	root string
 }
 
-type releaseTreePolicy uint8
-
-const (
-	candidateReleaseTree releaseTreePolicy = iota
-	installedReleaseTree
-)
-
 type manifest struct {
 	Version string         `json:"version"`
 	Files   []manifestFile `json:"files"`
@@ -276,7 +269,7 @@ func (store immutableReleaseStore) Apply(candidate admittedCandidate) (ActiveRel
 	if err := validateActiveReleaseRecord(store.root); err != nil {
 		return ActiveReleaseRecord{}, err
 	}
-	if err := validateCandidate(candidate); err != nil {
+	if err := validateStagedReleaseTree(candidate); err != nil {
 		return ActiveReleaseRecord{}, err
 	}
 	finalDirectory := filepath.Join(store.root, "versions", candidate.record.Version)
@@ -337,14 +330,22 @@ func validateActiveReleaseRecord(root string) error {
 }
 
 func validateInstalledRelease(directory string, record ActiveReleaseRecord) error {
-	return validateReleaseTree(directory, record, installedReleaseTree)
-}
-
-func validateReleaseTree(directory string, record ActiveReleaseRecord, policy releaseTreePolicy) error {
 	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || (policy == installedReleaseTree && info.Mode()&0o222 != 0) {
+	if err != nil || !info.IsDir() || info.Mode()&0o222 != 0 {
 		return errors.New("installed release is not an immutable directory")
 	}
+	return validateReleasePayloadTree(directory, record)
+}
+
+func validateStagedReleaseTree(candidate admittedCandidate) error {
+	info, err := os.Lstat(candidate.staging)
+	if err != nil || !info.IsDir() {
+		return errors.New("staged release tree is not a directory")
+	}
+	return validateReleasePayloadTree(candidate.staging, candidate.record)
+}
+
+func validateReleasePayloadTree(directory string, record ActiveReleaseRecord) error {
 	manifestContents, err := os.ReadFile(filepath.Join(directory, "manifest.json"))
 	if err != nil {
 		return errors.New("active release record does not select an installed release")
@@ -391,10 +392,6 @@ func validateReleaseTree(directory string, record ActiveReleaseRecord, policy re
 		return fmt.Errorf("installed release payload verification failed: %w", err)
 	}
 	return nil
-}
-
-func validateCandidate(candidate admittedCandidate) error {
-	return validateReleaseTree(candidate.staging, candidate.record, candidateReleaseTree)
 }
 
 func writeActiveReleaseRecord(root string, record ActiveReleaseRecord) error {
