@@ -2,95 +2,171 @@ package activation
 
 import "testing"
 
+type modelTransition string
+
+const (
+	attemptTransition  modelTransition = "Attempt"
+	verifyTransition   modelTransition = "Verify"
+	completeTransition modelTransition = "Complete"
+	failTransition     modelTransition = "Fail"
+	acquireTransition  modelTransition = "Acquire"
+	refuseTransition   modelTransition = "Refuse"
+	activateTransition modelTransition = "Activate"
+)
+
+type modelInvariant string
+
+const (
+	onlyVerifiedCandidateBecomesActive modelInvariant = "OnlyVerifiedCandidateBecomesActive"
+	failedActivationPreservesPrior     modelInvariant = "FailedActivationPreservesPrior"
+	refusedActivationPreservesPrior    modelInvariant = "RefusedActivationPreservesPrior"
+)
+
+type activationQualificationScenario struct {
+	name       string
+	steps      []modelStep
+	invariants []modelInvariant
+	active     string
+}
+
+type modelStep struct {
+	transition modelTransition
+	caller     string
+	release    string
+}
+
 type modelState struct {
-	active, prior, lock        string
-	candidate                  map[string]string
-	verified, complete, failed map[string]bool
+	active, prior, lock                     string
+	candidate                               map[string]string
+	verified, complete, failed, refused     map[string]bool
+	verifiedCandidates, completedCandidates map[string]bool
 }
 
 func TestActivationModelCompanionTraces(t *testing.T) {
 	t.Parallel()
-	for _, trace := range []struct {
-		name   string
-		events []string
-		active string
-	}{
-		{name: "accepted admitted candidate", events: []string{"attempt:a:r2", "verify:a", "complete:a", "acquire:a", "activate:a"}, active: "r2"},
-		{name: "bad trust counterexample shape", events: []string{"attempt:a:untrusted", "reject:a"}, active: "r1"},
-		{name: "incomplete candidate counterexample shape", events: []string{"attempt:a:r2", "verify:a", "reject:a"}, active: "r1"},
-		{name: "competing activation is refused", events: []string{"attempt:a:r2", "verify:a", "complete:a", "acquire:a", "attempt:b:r2", "verify:b", "complete:b", "reject:b", "activate:a"}, active: "r2"},
+	for _, scenario := range []activationQualificationScenario{
+		{
+			name: "accepted admitted candidate",
+			steps: []modelStep{
+				{attemptTransition, "a", "r2"}, {verifyTransition, "a", ""}, {completeTransition, "a", ""}, {acquireTransition, "a", ""}, {activateTransition, "a", ""},
+			},
+			invariants: []modelInvariant{onlyVerifiedCandidateBecomesActive},
+			active:     "r2",
+		},
+		{
+			name:       "bad trust admission fails",
+			steps:      []modelStep{{attemptTransition, "a", "untrusted"}, {failTransition, "a", ""}},
+			invariants: []modelInvariant{onlyVerifiedCandidateBecomesActive, failedActivationPreservesPrior},
+			active:     "r1",
+		},
+		{
+			name:       "incomplete candidate admission fails",
+			steps:      []modelStep{{attemptTransition, "a", "r2"}, {verifyTransition, "a", ""}, {failTransition, "a", ""}},
+			invariants: []modelInvariant{onlyVerifiedCandidateBecomesActive, failedActivationPreservesPrior},
+			active:     "r1",
+		},
+		{
+			name: "competing activation is refused",
+			steps: []modelStep{
+				{attemptTransition, "a", "r2"}, {verifyTransition, "a", ""}, {completeTransition, "a", ""}, {acquireTransition, "a", ""},
+				{attemptTransition, "b", "r2"}, {verifyTransition, "b", ""}, {completeTransition, "b", ""}, {refuseTransition, "b", ""}, {activateTransition, "a", ""},
+			},
+			invariants: []modelInvariant{onlyVerifiedCandidateBecomesActive, refusedActivationPreservesPrior},
+			active:     "r2",
+		},
 	} {
-		t.Run(trace.name, func(t *testing.T) {
+		t.Run(scenario.name, func(t *testing.T) {
 			state := newModelState()
-			for _, event := range trace.events {
-				state.apply(t, event)
-				state.assertInvariants(t)
+			for _, step := range scenario.steps {
+				state.apply(t, step)
+				state.assertInvariants(t, scenario.invariants)
 			}
-			if state.active != trace.active {
-				t.Fatalf("active = %q, want %q", state.active, trace.active)
+			if state.active != scenario.active {
+				t.Fatalf("active = %q, want %q", state.active, scenario.active)
 			}
 		})
 	}
 }
 
 func newModelState() modelState {
-	return modelState{active: "r1", prior: "r1", candidate: map[string]string{"a": "", "b": ""}, verified: map[string]bool{}, complete: map[string]bool{}, failed: map[string]bool{}}
+	return modelState{
+		active: "r1", prior: "r1",
+		candidate: map[string]string{"a": "", "b": ""},
+		verified:  map[string]bool{}, complete: map[string]bool{}, failed: map[string]bool{}, refused: map[string]bool{},
+		verifiedCandidates: map[string]bool{"r1": true}, completedCandidates: map[string]bool{"r1": true},
+	}
 }
 
-func (state *modelState) apply(t *testing.T, event string) {
+func (state *modelState) apply(t *testing.T, step modelStep) {
 	t.Helper()
-	switch event {
-	case "attempt:a:r2", "attempt:b:r2":
-		caller := string(event[8])
-		state.candidate[caller], state.verified[caller], state.complete[caller] = "r2", false, false
-	case "attempt:a:untrusted":
-		state.candidate["a"], state.verified["a"], state.complete["a"] = "untrusted", false, false
-	case "verify:a", "verify:b":
-		caller := string(event[len(event)-1])
-		if state.candidate[caller] != "r1" && state.candidate[caller] != "r2" {
-			t.Fatal("model admitted an untrusted candidate")
+	switch step.transition {
+	case attemptTransition:
+		if step.release != "r1" && step.release != "r2" && step.release != "untrusted" {
+			t.Fatalf("model attempted unknown release %q", step.release)
 		}
-		state.verified[caller] = true
-	case "complete:a", "complete:b":
-		caller := string(event[len(event)-1])
-		if !state.verified[caller] {
+		state.candidate[step.caller], state.verified[step.caller], state.complete[step.caller], state.failed[step.caller], state.refused[step.caller] = step.release, false, false, false, false
+	case verifyTransition:
+		if state.candidate[step.caller] != "r1" && state.candidate[step.caller] != "r2" {
+			t.Fatal("model verified an untrusted candidate")
+		}
+		state.verified[step.caller] = true
+		state.verifiedCandidates[state.candidate[step.caller]] = true
+	case completeTransition:
+		if !state.verified[step.caller] {
 			t.Fatal("model completed an unverified candidate")
 		}
-		state.complete[caller] = true
-	case "acquire:a":
-		if state.lock != "" || !state.complete["a"] {
+		state.complete[step.caller] = true
+		state.completedCandidates[state.candidate[step.caller]] = true
+	case failTransition:
+		if state.candidate[step.caller] == "" {
+			t.Fatal("model failed without a candidate")
+		}
+		state.prior = state.active
+		state.candidate[step.caller], state.verified[step.caller], state.complete[step.caller], state.failed[step.caller] = "", false, false, true
+	case acquireTransition:
+		if state.lock != "" || !state.complete[step.caller] {
 			t.Fatal("model acquired selection lock incorrectly")
 		}
-		state.lock = "a"
-	case "activate:a":
-		if state.lock != "a" || !state.complete["a"] {
+		state.prior, state.lock = state.active, step.caller
+	case refuseTransition:
+		if state.candidate[step.caller] == "" || state.lock == "" || state.lock == step.caller {
+			t.Fatal("model refused without a competing lock holder")
+		}
+		state.candidate[step.caller], state.verified[step.caller], state.complete[step.caller], state.refused[step.caller] = "", false, false, true
+	case activateTransition:
+		if state.lock != step.caller || !state.complete[step.caller] {
 			t.Fatal("model activated without owning the selection lock")
 		}
-		state.prior, state.active, state.lock = state.active, state.candidate["a"], ""
-	case "reject:a":
-		state.prior = state.active
-		state.candidate["a"], state.verified["a"], state.complete["a"], state.failed["a"] = "", false, false, true
-	case "reject:b":
-		if state.lock == "" || state.lock == "b" {
-			t.Fatal("model refused a candidate without a competing lock holder")
-		}
-		state.candidate["b"], state.verified["b"], state.complete["b"] = "", false, false
+		state.active, state.lock = state.candidate[step.caller], ""
+		state.complete[step.caller] = false
+		state.failed, state.refused = map[string]bool{}, map[string]bool{}
 	default:
-		t.Fatalf("unknown model event %q", event)
+		t.Fatalf("unknown model transition %q", step.transition)
 	}
 }
 
-func (state modelState) assertInvariants(t *testing.T) {
+func (state modelState) assertInvariants(t *testing.T, invariants []modelInvariant) {
 	t.Helper()
-	if state.active != "r1" && state.active != "r2" {
-		t.Fatalf("unverified active release %q", state.active)
-	}
-	if state.lock != "" && state.lock != "a" && state.lock != "b" {
-		t.Fatalf("unknown selection-lock owner %q", state.lock)
-	}
-	for caller, failed := range state.failed {
-		if failed && state.active != state.prior {
-			t.Fatalf("failed activation by %s changed active release from %q to %q", caller, state.prior, state.active)
+	for _, invariant := range invariants {
+		switch invariant {
+		case onlyVerifiedCandidateBecomesActive:
+			if !state.verifiedCandidates[state.active] || !state.completedCandidates[state.active] {
+				t.Fatalf("unverified active release %q", state.active)
+			}
+		case failedActivationPreservesPrior:
+			for caller, failed := range state.failed {
+				if failed && state.active != state.prior {
+					t.Fatalf("failed activation by %s changed active release from %q to %q", caller, state.prior, state.active)
+				}
+			}
+		case refusedActivationPreservesPrior:
+			for caller, refused := range state.refused {
+				if refused && state.active != state.prior {
+					t.Fatalf("refused activation by %s changed active release from %q to %q", caller, state.prior, state.active)
+				}
+			}
+		default:
+			t.Fatalf("unknown model invariant %q", invariant)
 		}
 	}
 }
