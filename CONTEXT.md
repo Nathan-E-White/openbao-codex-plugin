@@ -80,6 +80,18 @@ invariant. It is distinct from a Public Result, including a structured blocked
 outcome for an unknown Named Context.
 _Avoid_: Blocked result, operational failure
 
+**Observed Exchange**:
+A test-observed pairing of one MCP invocation with its Public Result or Protocol
+Error, including only the protocol facts needed to establish the stdio contract.
+It is not an Evidence Run or an operational record.
+_Avoid_: Test transcript, process log
+
+**Published Result Contract**:
+The bundled, versioned schema and release-owned vocabulary that define valid Public
+Results for one public tool. It is the contract artifact, not a caller-selected
+set of fields or reason strings.
+_Avoid_: Output schema, response format
+
 **Safe Projection**:
 A release-owned, redacted rendering of operational facts as a Public Result or its
 text-equivalent local view. It creates no alternate decision sequence or diagnostic route.
