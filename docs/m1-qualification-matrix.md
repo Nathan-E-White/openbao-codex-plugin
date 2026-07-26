@@ -9,7 +9,7 @@ and projection/catalog versions. Passing one row does not widen another support 
 |---|---|---|
 | Host | Apple Silicon macOS 26.5.2 build 25F84; supported filesystem, locking, permissions, and atomic-finalization behavior. | Host Capability Matrix names the exact host and any observed limit. |
 | MCP host | Exact Codex Desktop version used in qualification. | Tool and `ui://` fixture suite passes against that host. |
-| Package activation | Detached checksum, signed manifest, independent public-key trust file, immutable version directory, active-release record. | Invalid archive, bad checksum/signature, unsafe trust file, and incomplete activation all refuse locally. |
+| Package activation | Candidate admission verifies the detached checksum, signed manifest, independent public-key trust file, and complete payload; the immutable store selects an active-release record under cooperative local exclusion. | Invalid archive, bad checksum/signature, unsafe trust file, incomplete activation, and a competing local selection all refuse locally. |
 | Context admission | One registry file; identifier, permissions, direct paths, CA ref, environment, namespace, proxy, and token-reference checks. | Preflight reports all independent safe local failures with no network contact. |
 | Transport | Verified HTTPS, explicit private CA case, explicit proxy case, fixture-only HTTP case, rejected ambient proxy/namespace. | TLS is never skipped; no proxy/namespace/header injection or peer discovery occurs. |
 | Profiles | Pinned OpenBao fixture version; zero-token `platform`; explicit token `access`; sealed/unavailable cases. | Only declared typed reads occur; `access` has a fresh platform prerequisite and unrealizable access is refused. |
@@ -35,6 +35,8 @@ The qualification harness must include at least these representative cases:
   termination;
 - disk-capacity refusal, exclusive-lock refusal, incomplete evidence, and digest
   mismatch;
+- a competing local package activation while the release-root lock is held; the
+  contender refuses and the prior active-release record remains selected;
 - secret-shaped fixture data in normal responses and error-shaped text;
 - keyboard-only, screen-reader, reduced-motion, light, dark, and no-network dashboard
   checks.

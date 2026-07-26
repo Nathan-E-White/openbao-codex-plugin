@@ -25,7 +25,7 @@ flowchart LR
 
 | Module | Owns | Must not own |
 |---|---|---|
-| Activation | Verify the signed release manifest, local trust file, immutable release directory, and active-release record. | Update discovery, remote key retrieval, or in-place overwrite. |
+| Activation | Admit a complete, signed release candidate; then validate and select its immutable release directory and Active Release Record under cooperative local exclusion. | Update discovery, remote key retrieval, in-place overwrite, distributed locking, or stale-lock recovery. |
 | Context admission | Parse the one external registry file; validate identifiers, environment, direct paths, ownership, permissions, symlink prohibition, CA reference, proxy mode, namespace, and token-variable reference. | Network probing, token use, evidence creation, or filesystem discovery. |
 | Target registry | Create a redacted Target Scope, Target Generation, and Target Lease after admission; require explicit reload and rebind acknowledgement for a changed context. | Silent config watching, peer discovery, or failover. |
 | Transport trust | Create the verified direct or explicit-proxy transport from admitted facts; validate server TLS and release-owned proxy behavior. | TLS skip-verify, ambient proxy/namespace discovery, mTLS, arbitrary headers, or generic transport configuration. |

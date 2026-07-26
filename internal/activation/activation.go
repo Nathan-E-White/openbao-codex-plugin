@@ -32,11 +32,29 @@ type Request struct {
 	Root          string
 }
 
-// Record is the only mutable selector. Its release directory is immutable.
-type Record struct {
+// ActiveReleaseRecord is the only mutable selector. Its release directory is immutable.
+type ActiveReleaseRecord struct {
 	Version        string `json:"version"`
 	ManifestSHA256 string `json:"manifest_sha256"`
 }
+
+type admittedCandidate struct {
+	record  ActiveReleaseRecord
+	staging string
+}
+
+type candidateAdmission struct{}
+
+type immutableReleaseStore struct {
+	root string
+}
+
+type releaseTreePolicy uint8
+
+const (
+	candidateReleaseTree releaseTreePolicy = iota
+	installedReleaseTree
+)
 
 type manifest struct {
 	Version string         `json:"version"`
@@ -48,72 +66,61 @@ type manifestFile struct {
 	SHA256 string `json:"sha256"`
 }
 
-// Activate verifies and immutably installs a candidate before atomically selecting it.
-func Activate(request Request) (Record, error) {
+// Activate admits one release candidate and asks the immutable store to select it.
+func Activate(request Request) (ActiveReleaseRecord, error) {
+	candidate, err := (candidateAdmission{}).Admit(request)
+	if err != nil {
+		return ActiveReleaseRecord{}, err
+	}
+	defer os.RemoveAll(candidate.staging)
+	return (immutableReleaseStore{root: request.Root}).Apply(candidate)
+}
+
+func (candidateAdmission) Admit(request Request) (admittedCandidate, error) {
 	if err := validateRequest(request); err != nil {
-		return Record{}, err
+		return admittedCandidate{}, err
 	}
 	archiveContents, err := verifyDetachedHash(request.Archive, request.DetachedHash)
 	if err != nil {
-		return Record{}, err
+		return admittedCandidate{}, err
 	}
 	publicKey, err := readTrustKey(request.TrustFile)
 	if err != nil {
-		return Record{}, err
+		return admittedCandidate{}, err
 	}
-	if err := os.MkdirAll(filepath.Join(request.Root, "versions"), 0o700); err != nil {
-		return Record{}, fmt.Errorf("create release root: %w", err)
-	}
-	if err := validateActiveRecord(request.Root); err != nil {
-		return Record{}, err
+	if err := os.MkdirAll(request.Root, 0o700); err != nil {
+		return admittedCandidate{}, fmt.Errorf("create release root: %w", err)
 	}
 	staging, err := os.MkdirTemp(request.Root, ".activation-")
 	if err != nil {
-		return Record{}, fmt.Errorf("create activation staging directory: %w", err)
+		return admittedCandidate{}, fmt.Errorf("create activation staging directory: %w", err)
 	}
-	defer os.RemoveAll(staging)
-
+	keepStaging := false
+	defer func() {
+		if !keepStaging {
+			_ = os.RemoveAll(staging)
+		}
+	}()
 	contents, parsed, err := unpackAndValidate(archiveContents, staging)
 	if err != nil {
-		return Record{}, err
+		return admittedCandidate{}, err
 	}
 	proof, err := os.ReadFile(request.ManifestProof)
 	if err != nil {
-		return Record{}, fmt.Errorf("read manifest signature: %w", err)
+		return admittedCandidate{}, fmt.Errorf("read manifest signature: %w", err)
 	}
 	if !ed25519.Verify(publicKey, contents["manifest.json"], proof) {
-		return Record{}, errors.New("manifest signature verification failed")
+		return admittedCandidate{}, errors.New("manifest signature verification failed")
 	}
 	if err := validateManifest(parsed, contents); err != nil {
-		return Record{}, err
+		return admittedCandidate{}, err
+	}
+	if err := sealCandidateContents(staging); err != nil {
+		return admittedCandidate{}, err
 	}
 	manifestDigest := sha256.Sum256(contents["manifest.json"])
-	record := Record{Version: parsed.Version, ManifestSHA256: hex.EncodeToString(manifestDigest[:])}
-	finalDirectory := filepath.Join(request.Root, "versions", parsed.Version)
-	if _, err := os.Lstat(finalDirectory); err == nil {
-		if err := validateInstalledRelease(finalDirectory, record); err != nil {
-			return Record{}, err
-		}
-		if err := writeActiveRecord(request.Root, record); err != nil {
-			return Record{}, err
-		}
-		return record, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return Record{}, fmt.Errorf("inspect release destination: %w", err)
-	}
-	if err := makeImmutable(staging); err != nil {
-		return Record{}, err
-	}
-	if err := os.Rename(staging, finalDirectory); err != nil {
-		return Record{}, fmt.Errorf("install immutable release: %w", err)
-	}
-	if err := os.Chmod(finalDirectory, 0o555); err != nil {
-		return Record{}, fmt.Errorf("seal immutable release directory: %w", err)
-	}
-	if err := writeActiveRecord(request.Root, record); err != nil {
-		return Record{}, err
-	}
-	return record, nil
+	keepStaging = true
+	return admittedCandidate{record: ActiveReleaseRecord{Version: parsed.Version, ManifestSHA256: hex.EncodeToString(manifestDigest[:])}, staging: staging}, nil
 }
 
 func validateRequest(request Request) error {
@@ -257,7 +264,64 @@ func validateManifest(parsed manifest, contents map[string][]byte) error {
 	return nil
 }
 
-func validateActiveRecord(root string) error {
+func (store immutableReleaseStore) Apply(candidate admittedCandidate) (ActiveReleaseRecord, error) {
+	if err := os.MkdirAll(filepath.Join(store.root, "versions"), 0o700); err != nil {
+		return ActiveReleaseRecord{}, fmt.Errorf("create release root: %w", err)
+	}
+	unlock, err := acquireActivationLock(store.root)
+	if err != nil {
+		return ActiveReleaseRecord{}, err
+	}
+	defer unlock()
+	if err := validateActiveReleaseRecord(store.root); err != nil {
+		return ActiveReleaseRecord{}, err
+	}
+	if err := validateCandidate(candidate); err != nil {
+		return ActiveReleaseRecord{}, err
+	}
+	finalDirectory := filepath.Join(store.root, "versions", candidate.record.Version)
+	if _, err := os.Lstat(finalDirectory); err == nil {
+		if err := validateInstalledRelease(finalDirectory, candidate.record); err != nil {
+			return ActiveReleaseRecord{}, err
+		}
+		if err := writeActiveReleaseRecord(store.root, candidate.record); err != nil {
+			return ActiveReleaseRecord{}, err
+		}
+		return candidate.record, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ActiveReleaseRecord{}, fmt.Errorf("inspect release destination: %w", err)
+	}
+	if err := os.Rename(candidate.staging, finalDirectory); err != nil {
+		return ActiveReleaseRecord{}, fmt.Errorf("install immutable release: %w", err)
+	}
+	if err := os.Chmod(finalDirectory, 0o555); err != nil {
+		return ActiveReleaseRecord{}, fmt.Errorf("seal immutable release directory: %w", err)
+	}
+	if err := writeActiveReleaseRecord(store.root, candidate.record); err != nil {
+		return ActiveReleaseRecord{}, err
+	}
+	return candidate.record, nil
+}
+
+func acquireActivationLock(root string) (func(), error) {
+	lock, err := os.OpenFile(filepath.Join(root, ".activation.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open activation lock: %w", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, errors.New("activation already in progress")
+		}
+		return nil, fmt.Errorf("acquire activation lock: %w", err)
+	}
+	return func() {
+		_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+		_ = lock.Close()
+	}, nil
+}
+
+func validateActiveReleaseRecord(root string) error {
 	contents, err := os.ReadFile(filepath.Join(root, "active-release.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -265,16 +329,20 @@ func validateActiveRecord(root string) error {
 	if err != nil {
 		return fmt.Errorf("read active release record: %w", err)
 	}
-	var record Record
+	var record ActiveReleaseRecord
 	if err := json.Unmarshal(contents, &record); err != nil || !versionPattern.MatchString(record.Version) || !isDigest(record.ManifestSHA256) {
 		return errors.New("active release record is invalid")
 	}
 	return validateInstalledRelease(filepath.Join(root, "versions", record.Version), record)
 }
 
-func validateInstalledRelease(directory string, record Record) error {
+func validateInstalledRelease(directory string, record ActiveReleaseRecord) error {
+	return validateReleaseTree(directory, record, installedReleaseTree)
+}
+
+func validateReleaseTree(directory string, record ActiveReleaseRecord, policy releaseTreePolicy) error {
 	info, err := os.Lstat(directory)
-	if err != nil || !info.IsDir() || info.Mode()&0o222 != 0 {
+	if err != nil || !info.IsDir() || (policy == installedReleaseTree && info.Mode()&0o222 != 0) {
 		return errors.New("installed release is not an immutable directory")
 	}
 	manifestContents, err := os.ReadFile(filepath.Join(directory, "manifest.json"))
@@ -299,12 +367,12 @@ func validateInstalledRelease(directory string, record Record) error {
 		}
 		if info.IsDir() {
 			if info.Mode()&0o222 != 0 {
-				return errors.New("installed release has a writable directory")
+				return errors.New("release has a writable directory")
 			}
 			return nil
 		}
 		if !info.Mode().IsRegular() || info.Mode()&0o222 != 0 {
-			return errors.New("installed release has a writable or unsafe file")
+			return errors.New("release has a writable or unsafe file")
 		}
 		relative, err := filepath.Rel(directory, path)
 		if err != nil {
@@ -325,7 +393,11 @@ func validateInstalledRelease(directory string, record Record) error {
 	return nil
 }
 
-func writeActiveRecord(root string, record Record) error {
+func validateCandidate(candidate admittedCandidate) error {
+	return validateReleaseTree(candidate.staging, candidate.record, candidateReleaseTree)
+}
+
+func writeActiveReleaseRecord(root string, record ActiveReleaseRecord) error {
 	contents, err := json.Marshal(record)
 	if err != nil {
 		return fmt.Errorf("encode active release record: %w", err)
@@ -353,7 +425,7 @@ func writeActiveRecord(root string, record Record) error {
 	return nil
 }
 
-func makeImmutable(path string) error {
+func sealCandidateContents(path string) error {
 	return filepath.Walk(path, func(current string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
