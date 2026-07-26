@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" != "activation" ] || [ "$#" -ne 1 ]; then
+  echo "usage: $0 activation" >&2
+  exit 2
+fi
+
+# The bounded TLA+ model is intentionally checked in alongside these executable
+# accepted and counterexample-shaped traces. Qualification fails closed if TLC is
+# unavailable; the traces alone are useful development evidence, not the model run.
+: "${TLC_JAR:?set TLC_JAR to the pinned tla2tools.jar before qualification}"
+java -cp "$TLC_JAR" tlc2.TLC -config qualification/activation/Activation.cfg qualification/activation/Activation.tla
+go test ./qualification/activation ./integration -run 'TestActivation(ModelCompanionTraces|Command)' -count=1

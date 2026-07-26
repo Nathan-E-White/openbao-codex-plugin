@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 0 ]; then
+  echo "usage: $0" >&2
+  exit 2
+fi
+
+scratch=$(mktemp -d /private/tmp/openbao-activation-mutation.XXXXXX)
+trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+cp -R cmd integration internal go.mod go.sum "$scratch"
+
+run_mutant() {
+  name=$1
+  expression=$2
+  work="$scratch/$name"
+  mkdir "$work"
+  cp -R "$scratch/cmd" "$scratch/integration" "$scratch/internal" "$scratch/go.mod" "$scratch/go.sum" "$work"
+  perl -0pi -e "$expression" "$work/internal/activation/activation.go"
+  if (cd "$work" && OPENBAO_TEST_REPOSITORY_ROOT="$work" go test ./integration -run 'TestActivationCommandRefuses(BadChecksum|InvalidSignature|UnsafeTrustFile|IncompleteRelease)' -count=1); then
+    echo "surviving activation mutant: $name" >&2
+    exit 1
+  fi
+}
+
+run_mutant checksum 's/!strings\.EqualFold\(fields\[0\], hex\.EncodeToString\(digest\[:\]\)\)/strings.EqualFold(fields[0], fields[0]) \&\& false || len(digest) == -1/'
+run_mutant signature 's/!ed25519\.Verify\(publicKey, contents\["manifest\.json"\], proof\)/ed25519.Verify(publicKey, contents["manifest.json"], proof) \&\& false/'
+run_mutant trust 's/info\.Mode\(\)&0o022 != 0/info.Mode()\&0o022 == 0 \&\& false/'
+run_mutant incomplete 's/len\(contents\) != len\(parsed\.Files\)\+1/len(contents) != len(contents)/'
