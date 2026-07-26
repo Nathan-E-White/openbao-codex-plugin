@@ -66,6 +66,16 @@ Satisfaction of this plugin release's explicit operation-and-projection matrix f
 an OpenBao Target. It is neither general OpenBao support nor a downgrade claim.
 _Avoid_: Version check, platform support
 
+## Release activation
+
+**Admitted Release Candidate**:
+A locally staged release whose detached checksum, separately pinned trust, signed manifest, and complete payload have been verified. It is not an active release and carries no selection authority.
+_Avoid_: Download, install request
+
+**Active Release Record**:
+The local selector identifying one verified immutable release by version and manifest digest. It is not an Operational Truth Record or an Evidence Run.
+_Avoid_: Activation receipt, operational record
+
 ## Operational truth and evidence
 
 **Public Result**:

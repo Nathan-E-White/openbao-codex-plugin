@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -267,6 +268,53 @@ func TestActivationCommandRefusesIncompleteReleaseWithoutChangingActiveRelease(t
 	}
 	if after := activeRelease(t, root); after != before {
 		t.Fatalf("active release changed after incomplete activation: before %q, after %q", before, after)
+	}
+}
+
+func TestActivationCommandRefusesCompetingActivationWithoutChangingActiveRelease(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	t.Cleanup(func() { restoreWritable(t, filepath.Join(root, "releases")) })
+	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate signing key: %v", err)
+	}
+	trustFile := writeTrustFile(t, root, privateKey.Public().(ed25519.PublicKey))
+	first := writeReleaseFixture(t, root, privateKey, "1.0.0", "first")
+	activate(t, root, trustFile, first)
+	before := activeRelease(t, root)
+
+	lockFile, err := os.OpenFile(filepath.Join(root, "releases", ".activation.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatalf("open activation lock: %v", err)
+	}
+	defer lockFile.Close()
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatalf("hold activation lock: %v", err)
+	}
+	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+
+	candidate := writeReleaseFixture(t, root, privateKey, "2.0.0", "second")
+	command := exec.Command("go", "run", "./cmd/openbao-activate",
+		"--archive", candidate.archive, "--checksum", candidate.checksum,
+		"--signature", candidate.signature, "--trust", trustFile,
+		"--root", filepath.Join(root, "releases"),
+	)
+	command.Dir = repositoryRoot(t)
+	if output, err := command.CombinedOutput(); err == nil {
+		t.Fatal("competing activation succeeded")
+	} else if !strings.Contains(string(output), "already in progress") {
+		t.Fatalf("competing activation error = %q, want in-progress refusal", output)
+	}
+	if after := activeRelease(t, root); after != before {
+		t.Fatalf("active release changed after competing activation: before %q, after %q", before, after)
+	}
+	leftovers, err := filepath.Glob(filepath.Join(root, "releases", ".activation-*"))
+	if err != nil {
+		t.Fatalf("find candidate staging leftovers: %v", err)
+	}
+	if len(leftovers) != 0 {
+		t.Fatalf("competing activation left staged candidates: %q", leftovers)
 	}
 }
 

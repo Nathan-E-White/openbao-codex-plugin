@@ -1,68 +1,92 @@
 ------------------------------ MODULE Activation ------------------------------
 EXTENDS FiniteSets, TLC
 
-\* A deliberately small protocol model. Crypto and filesystem behaviour belong to
-\* integration tests; this model owns only the activation state transition.
+\* This finite protocol model owns candidate admission and local selection order.
+\* Crypto and filesystem durability remain integration-test concerns.
+Callers == {"a", "b"}
 Releases == {"r1", "r2", "untrusted"}
 Trusted == {"r1", "r2"}
 
-VARIABLES active, prior, candidate, verified, complete, failed,
+VARIABLES active, prior, candidate, verified, complete, failed, refused, lock,
           verifiedCandidates, completedCandidates
-vars == <<active, prior, candidate, verified, complete, failed,
+vars == <<active, prior, candidate, verified, complete, failed, refused, lock,
           verifiedCandidates, completedCandidates>>
 
 Init == /\ active = "r1"
         /\ prior = "r1"
-        /\ candidate = ""
-        /\ verified = FALSE
-        /\ complete = FALSE
-        /\ failed = FALSE
+        /\ candidate = [c \in Callers |-> ""]
+        /\ verified = [c \in Callers |-> FALSE]
+        /\ complete = [c \in Callers |-> FALSE]
+        /\ failed = [c \in Callers |-> FALSE]
+        /\ refused = [c \in Callers |-> FALSE]
+        /\ lock = ""
         /\ verifiedCandidates = {"r1"}
         /\ completedCandidates = {"r1"}
 
-Attempt(r) == /\ r \in Releases
-              /\ candidate' = r
-              /\ verified' = FALSE
-              /\ complete' = FALSE
-              /\ failed' = FALSE
-              /\ UNCHANGED <<active, prior, verifiedCandidates, completedCandidates>>
+Attempt(c, r) == /\ c \in Callers /\ r \in Releases
+                 /\ candidate' = [candidate EXCEPT ![c] = r]
+                 /\ verified' = [verified EXCEPT ![c] = FALSE]
+                 /\ complete' = [complete EXCEPT ![c] = FALSE]
+                 /\ failed' = [failed EXCEPT ![c] = FALSE]
+                 /\ refused' = [refused EXCEPT ![c] = FALSE]
+                 /\ UNCHANGED <<active, prior, lock, verifiedCandidates, completedCandidates>>
 
-Verify == /\ candidate \in Trusted
-          /\ verified' = TRUE
-          /\ verifiedCandidates' = verifiedCandidates \cup {candidate}
-          /\ UNCHANGED <<active, prior, candidate, complete, failed, completedCandidates>>
+Verify(c) == /\ candidate[c] \in Trusted
+             /\ verified' = [verified EXCEPT ![c] = TRUE]
+             /\ verifiedCandidates' = verifiedCandidates \cup {candidate[c]}
+             /\ UNCHANGED <<active, prior, candidate, complete, failed, refused, lock, completedCandidates>>
 
-Complete == /\ verified
-            /\ complete' = TRUE
-            /\ completedCandidates' = completedCandidates \cup {candidate}
-            /\ UNCHANGED <<active, prior, candidate, verified, failed, verifiedCandidates>>
+Complete(c) == /\ verified[c]
+               /\ complete' = [complete EXCEPT ![c] = TRUE]
+               /\ completedCandidates' = completedCandidates \cup {candidate[c]}
+               /\ UNCHANGED <<active, prior, candidate, verified, failed, refused, lock, verifiedCandidates>>
 
-Activate == /\ complete
-            /\ prior' = active
-            /\ active' = candidate
-            /\ UNCHANGED <<candidate, verified, complete, failed, verifiedCandidates, completedCandidates>>
+Acquire(c) == /\ lock = "" /\ complete[c]
+              /\ lock' = c
+              /\ prior' = active
+              /\ UNCHANGED <<active, candidate, verified, complete, failed, refused, verifiedCandidates, completedCandidates>>
 
-Fail == /\ candidate # ""
-        /\ prior' = active
-        /\ candidate' = ""
-        /\ verified' = FALSE
-        /\ complete' = FALSE
-        /\ failed' = TRUE
-        /\ UNCHANGED <<active, verifiedCandidates, completedCandidates>>
+Activate(c) == /\ lock = c /\ complete[c]
+               /\ active' = candidate[c]
+               /\ lock' = ""
+               /\ complete' = [complete EXCEPT ![c] = FALSE]
+               /\ failed' = [x \in Callers |-> FALSE]
+               /\ refused' = [x \in Callers |-> FALSE]
+               /\ UNCHANGED <<prior, candidate, verified, verifiedCandidates, completedCandidates>>
 
-Next == \E r \in Releases: Attempt(r) \/ Verify \/ Complete \/ Activate \/ Fail
+Refuse(c) == /\ candidate[c] # ""
+             /\ lock # "" /\ lock # c
+             /\ candidate' = [candidate EXCEPT ![c] = ""]
+             /\ verified' = [verified EXCEPT ![c] = FALSE]
+             /\ complete' = [complete EXCEPT ![c] = FALSE]
+             /\ refused' = [refused EXCEPT ![c] = TRUE]
+             /\ UNCHANGED <<active, prior, lock, failed, verifiedCandidates, completedCandidates>>
+
+Fail(c) == /\ candidate[c] # ""
+           /\ candidate' = [candidate EXCEPT ![c] = ""]
+           /\ verified' = [verified EXCEPT ![c] = FALSE]
+           /\ complete' = [complete EXCEPT ![c] = FALSE]
+           /\ failed' = [failed EXCEPT ![c] = TRUE]
+           /\ prior' = active
+           /\ UNCHANGED <<active, refused, lock, verifiedCandidates, completedCandidates>>
+
+Next == \E c \in Callers:
+          (\E r \in Releases: Attempt(c, r)) \/ Verify(c) \/ Complete(c) \/ Acquire(c) \/ Activate(c) \/ Refuse(c) \/ Fail(c)
 
 TypeOK == /\ active \in Trusted
           /\ prior \in Trusted
-          /\ candidate \in Releases \cup {""}
-          /\ verified \in BOOLEAN
-          /\ complete \in BOOLEAN
-          /\ failed \in BOOLEAN
+          /\ candidate \in [Callers -> Releases \cup {""}]
+          /\ verified \in [Callers -> BOOLEAN]
+          /\ complete \in [Callers -> BOOLEAN]
+          /\ failed \in [Callers -> BOOLEAN]
+          /\ refused \in [Callers -> BOOLEAN]
+          /\ lock \in Callers \cup {""}
           /\ verifiedCandidates \subseteq Trusted
           /\ completedCandidates \subseteq Trusted
 
 OnlyVerifiedCandidateBecomesActive == active \in verifiedCandidates \cap completedCandidates
-FailedActivationPreservesPrior == failed => active = prior
+FailedActivationPreservesPrior == \A c \in Callers: failed[c] => active = prior
+RefusedActivationPreservesPrior == \A c \in Callers: refused[c] => active = prior
 
 Spec == Init /\ [][Next]_vars
 =============================================================================

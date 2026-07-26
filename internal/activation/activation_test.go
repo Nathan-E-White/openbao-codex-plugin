@@ -82,7 +82,7 @@ func installValidatedFixture(t *testing.T, root string) {
 		t.Fatalf("seal active fixture: %v", err)
 	}
 	manifestDigest := sha256.Sum256(manifestContents)
-	if err := writeActiveRecord(root, Record{Version: "1.0.0", ManifestSHA256: hex.EncodeToString(manifestDigest[:])}); err != nil {
+	if err := writeActiveReleaseRecord(root, ActiveReleaseRecord{Version: "1.0.0", ManifestSHA256: hex.EncodeToString(manifestDigest[:])}); err != nil {
 		t.Fatalf("write active fixture record: %v", err)
 	}
 }

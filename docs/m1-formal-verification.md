@@ -8,7 +8,7 @@ M1 uses bounded model checking for three safety-critical protocol state machines
 | --- | --- | --- |
 | Issue 14 | Target Rebind | A superseded Target Generation cannot finalize or authorize a complete Evidence Run; configuration changes take effect only after explicit reload and rebind acknowledgement. |
 | Issue 16 | Target-Scope admission | At most one assessment is active for a Target Scope; a competing request receives `in_progress` and cannot damage the first run. |
-| Issue 24 | Activation | Only a verified candidate can become active; a failed or incomplete activation leaves the previously active validated release selected. |
+| Issue 24 | Activation | Only a verified candidate can become active; a failed or incomplete activation leaves the previously active validated release selected; a competing local activation is refused while selection is locked. |
 
 Use small, finite TLA+ / TLC models, with bounded contexts, generations, callers, and release candidates. Each model must name its state variables, transitions, and invariants, and retain any counterexample trace in test output. The model is part of its owning issue's source and changes whenever that issue changes a transition or invariant.
 
